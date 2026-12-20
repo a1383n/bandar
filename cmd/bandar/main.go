@@ -1,7 +1,227 @@
 package main
 
-import "fmt"
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/a1383n/bandar/internal/cache"
+	"github.com/a1383n/bandar/internal/config"
+	"github.com/a1383n/bandar/internal/gateway"
+	"github.com/a1383n/bandar/internal/protocols/apt"
+	"github.com/a1383n/bandar/internal/storage/filesystem"
+	"github.com/a1383n/bandar/internal/storage/sqlite"
+	"github.com/a1383n/bandar/internal/upstream"
+	"golang.org/x/sys/unix"
+)
+
+const version = "0.1.0-dev"
 
 func main() {
-	fmt.Println("Bandar is starting...")
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("bandar stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+		fmt.Println("Usage: bandar serve [-config path] | version | config validate [-config path]")
+		return nil
+	}
+	command := args[0]
+	args = args[1:]
+	switch command {
+	case "version":
+		if len(args) != 0 {
+			return errors.New("version takes no arguments")
+		}
+		fmt.Println(version)
+		return nil
+	case "config":
+		if len(args) == 0 || args[0] != "validate" {
+			return errors.New("expected config validate")
+		}
+		args = args[1:]
+	case "serve":
+	default:
+		return errors.New("unknown command")
+	}
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	path := flags.String("config", "bandar.yaml", "configuration file")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		return err
+	}
+	repositories, err := configureRepositories(cfg)
+	if err != nil {
+		return err
+	}
+	for _, repo := range repositories {
+		defer repo.Client.CloseIdleConnections()
+	}
+	if command == "config" {
+		fmt.Println("configuration valid")
+		return nil
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serve(ctx, cfg, repositories)
+}
+
+func serve(ctx context.Context, cfg config.Config, repositories map[string]cache.Repository) error {
+	if err := os.MkdirAll(cfg.Data, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(cfg.Data)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+		return errors.New("data directory must be a directory writable only by its owner")
+	}
+	fd, err := unix.Open(filepath.Join(cfg.Data, ".lock"), unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return errors.New("cannot obtain exclusive data directory lock")
+	}
+	blobs, err := filesystem.New(cfg.Data)
+	if err != nil {
+		return err
+	}
+	if err = blobs.CleanStaging(); err != nil {
+		return err
+	}
+	for _, name := range []string{"metadata.db", "metadata.db-wal", "metadata.db-shm", "metadata.db-journal"} {
+		if info, err := os.Lstat(filepath.Join(cfg.Data, name)); err == nil {
+			if !info.Mode().IsRegular() {
+				return errors.New("unsafe metadata file")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	metadata, err := sqlite.Open(ctx, filepath.Join(cfg.Data, "metadata.db"))
+	if err != nil {
+		return err
+	}
+	defer metadata.Close()
+	if err = blobs.SetLimits(cfg.MaxArtifactBytes, cfg.MaxStorageBytes); err != nil {
+		return err
+	}
+	engine := cache.New(blobs, metadata, cfg.Downloads, cfg.TransferTimeout)
+	engine.NegativeTTL = cfg.NegativeTTL
+	defer engine.Close()
+	sweep := func(ctx context.Context) error {
+		cutoff := time.Now().Add(-cfg.Retention)
+		if blobs.Usage() >= cfg.MaxStorageBytes-cfg.MaxStorageBytes/10 {
+			cutoff = time.Now()
+		}
+		if err := metadata.PruneExpired(ctx, cutoff); err != nil {
+			return err
+		}
+		removed, err := blobs.SweepOrphans(func(digest string) (bool, error) { return metadata.Referenced(ctx, digest) })
+		accountingErr := blobs.SetLimits(cfg.MaxArtifactBytes, cfg.MaxStorageBytes)
+		if accountingErr != nil {
+			return errors.Join(err, accountingErr)
+		}
+		if err == nil {
+			engine.Stats.GarbageCollections.Add(1)
+			engine.Stats.CollectedBlobs.Add(uint64(removed))
+			slog.Info("storage sweep", "orphan_blobs_removed", removed, "used_bytes", blobs.Usage())
+		}
+		return err
+	}
+	if err = sweep(ctx); err != nil {
+		return err
+	}
+	server := &http.Server{Addr: cfg.Listen, Handler: &gateway.Handler{Engine: engine, Repositories: repositories, Usage: blobs.Usage, MaxArtifactBytes: cfg.MaxArtifactBytes}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	gcCtx, cancelGC := context.WithCancel(ctx)
+	gcDone := make(chan struct{})
+	defer func() { cancelGC(); <-gcDone }()
+	go func() {
+		defer close(gcDone)
+		ticker := time.NewTicker(cfg.GCInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-gcCtx.Done():
+				return
+			case <-ticker.C:
+				engine.Maintain(func() {
+					if err := sweep(gcCtx); err != nil && gcCtx.Err() == nil {
+						slog.Error("storage sweep failed", "error", err)
+					}
+				})
+			}
+		}
+	}()
+	result := make(chan error, 1)
+	go func() { result <- server.Serve(listener) }()
+	slog.Info("started Bandar", "listen", listener.Addr().String())
+	select {
+	case err = <-result:
+		return err
+	case <-ctx.Done():
+		slog.Info("shutting down Bandar")
+		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err = server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+			return err
+		}
+		if err = <-result; !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	}
+}
+
+func configureRepositories(cfg config.Config) (map[string]cache.Repository, error) {
+	repositories := make(map[string]cache.Repository, len(cfg.Repositories))
+	for _, repo := range cfg.Repositories {
+		origin, err := url.Parse(repo.Upstream)
+		if err != nil {
+			return nil, err
+		}
+		client := upstream.Client(repo.AllowPrivate, min(cfg.Downloads, 4))
+		protocol := apt.Adapter{MetadataTTL: repo.MetadataTTL, RequireValidUntil: repo.RequireValidUntil}
+		var trust string
+		if repo.Keyring != "" {
+			trust, err = protocol.Keyring(repo.Keyring)
+			if err != nil {
+				return nil, fmt.Errorf("repository %s: %w", repo.Name, err)
+			}
+		}
+		identity := fmt.Sprintf("%s %s keyring=%s expiry=%t private=%t ttl=%s", repo.Name, origin.String(), trust, repo.RequireValidUntil, repo.AllowPrivate, repo.MetadataTTL)
+		repositories[repo.Name] = cache.Repository{Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
+	}
+	return repositories, nil
 }

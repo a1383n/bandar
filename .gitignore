@@ -32,3 +32,8 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Local Bandar build and cache
+/bin/
+/data/
+/bandar

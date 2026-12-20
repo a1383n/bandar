@@ -1,0 +1,10 @@
+services:
+  bandar:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - bandar-data:/data
+    stop_grace_period: 20s
+volumes:
+  bandar-data:

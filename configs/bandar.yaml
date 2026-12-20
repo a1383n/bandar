@@ -1,0 +1,22 @@
+listen: "127.0.0.1:8080"
+data: "./data"
+max_artifact_bytes: 1073741824
+max_storage_bytes: 21474836480
+downloads: 8
+transfer_timeout: 5m
+gc_interval: 1h
+negative_ttl: 30s
+retention: 720h
+repositories:
+  - name: ubuntu
+    type: apt
+    upstream: https://archive.ubuntu.com/ubuntu
+    metadata_ttl: 5m
+  - name: ubuntu-security
+    type: apt
+    upstream: https://security.ubuntu.com/ubuntu
+    metadata_ttl: 1m
+  - name: debian
+    type: apt
+    upstream: https://deb.debian.org/debian
+    metadata_ttl: 5m

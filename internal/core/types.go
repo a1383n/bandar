@@ -19,12 +19,24 @@ type Blob struct {
 	Size   int64
 }
 
+type Integrity struct {
+	Digest     Digest
+	Size       int64
+	Expires    time.Time
+	Generation string
+}
+
 type CacheEntry struct {
-	Key          CacheKey
-	Blob         Blob
-	ContentType  string
-	ETag         string
-	LastModified string
-	CreatedAt    time.Time
-	ExpireAt     time.Time
+	Generation      string
+	ExpectedDigest  Digest
+	Key             CacheKey
+	Blob            Blob
+	ContentType     string
+	ContentEncoding string
+	SignedUntil     time.Time
+	Status          int
+	ETag            string
+	LastModified    string
+	CreatedAt       time.Time
+	ExpireAt        time.Time
 }

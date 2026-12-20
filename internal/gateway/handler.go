@@ -1,0 +1,176 @@
+package gateway
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/a1383n/bandar/internal/cache"
+	"github.com/a1383n/bandar/internal/core"
+)
+
+type Handler struct {
+	MaxArtifactBytes int64
+	Engine           *cache.Engine
+	Repositories     map[string]cache.Repository
+	Usage            func() int64
+	Requests         atomic.Uint64
+	DurationNanos    atomic.Uint64
+	Served           atomic.Uint64
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	defer func() { h.Requests.Add(1); h.DurationNanos.Add(uint64(time.Since(start))) }()
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		http.Error(w, "request body unsupported", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	switch r.URL.Path {
+	case "/healthz", "/readyz":
+		w.WriteHeader(http.StatusOK)
+		return
+	case "/metrics":
+		h.metrics(w)
+		return
+	}
+	name, path, ok := parseRoute(r)
+	if !ok {
+		http.Error(w, "invalid repository path", http.StatusBadRequest)
+		return
+	}
+	repo, ok := h.Repositories[name]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	release, ok := h.Engine.ReadLease()
+	if !ok {
+		http.Error(w, "cache maintenance in progress", http.StatusServiceUnavailable)
+		return
+	}
+	defer release()
+	if repo.Protocol.Policy(core.CacheKey{Path: path}).Mode == core.CacheBypass {
+		err := h.Engine.Bypass(r.Context(), repo, r.Method, path, h.MaxArtifactBytes, func(response *http.Response) {
+			for _, name := range []string{"Content-Type", "Content-Encoding"} {
+				if value := response.Header.Get(name); value != "" {
+					w.Header().Set(name, value)
+				}
+			}
+			w.Header().Set("Content-Length", strconv.FormatInt(response.ContentLength, 10))
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				if _, err := io.Copy(countWriter{ResponseWriter: w, count: &h.Served}, response.Body); err != nil {
+					slog.Warn("bypass stream interrupted", "repository", name)
+				}
+			}
+		})
+		switch {
+		case errors.Is(err, core.ErrNotFound):
+			http.NotFound(w, r)
+		case errors.Is(err, cache.ErrBusy):
+			http.Error(w, "download capacity unavailable", http.StatusServiceUnavailable)
+		case err != nil:
+			http.Error(w, "repository resource unavailable", http.StatusBadGateway)
+		}
+		return
+	}
+	entry, err := h.Engine.Resolve(r.Context(), repo, path)
+	switch {
+	case errors.Is(err, core.ErrNotFound) || entry.Status == http.StatusNotFound && err == nil:
+		http.NotFound(w, r)
+		return
+	case errors.Is(err, cache.ErrBusy):
+		http.Error(w, "download capacity unavailable", http.StatusServiceUnavailable)
+		return
+	case err != nil:
+		slog.Warn("repository fetch failed", "repository", name, "reason", err.Error())
+		http.Error(w, "repository resource unavailable", http.StatusBadGateway)
+		return
+	}
+	if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
+		http.Error(w, "repository metadata expired", http.StatusBadGateway)
+		return
+	}
+	file, err := h.Engine.Open(r.Context(), entry)
+	if err != nil {
+		http.Error(w, "cached resource unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer file.Close()
+	content, ok := file.(io.ReadSeeker)
+	if !ok {
+		http.Error(w, "cached resource cannot be read", http.StatusInternalServerError)
+		return
+	}
+	if entry.ContentType != "" {
+		w.Header().Set("Content-Type", entry.ContentType)
+	}
+	if entry.ContentEncoding != "" {
+		w.Header().Set("Content-Encoding", entry.ContentEncoding)
+	}
+	if entry.ETag != "" {
+		w.Header().Set("ETag", entry.ETag)
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	modified, _ := http.ParseTime(entry.LastModified)
+	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served}, r, path, modified, content)
+}
+
+func parseRoute(r *http.Request) (string, string, bool) {
+	const prefix = "/repositories/"
+	if !strings.HasPrefix(r.URL.Path, prefix) || r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.URL.Path) > 4096 {
+		return "", "", false
+	}
+	if strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
+		return "", "", false
+	}
+	name, path, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, prefix), "/")
+	if !ok || name == "" {
+		return "", "", false
+	}
+	for part := range strings.SplitSeq(path, "/") {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\%?#") {
+			return "", "", false
+		}
+		for _, c := range part {
+			if c < 32 || c == 127 {
+				return "", "", false
+			}
+		}
+	}
+	return name, path, true
+}
+
+type countWriter struct {
+	http.ResponseWriter
+	count *atomic.Uint64
+}
+
+func (w countWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.count.Add(uint64(n))
+	return n, err
+}
+
+func (h *Handler) metrics(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	s := &h.Engine.Stats
+	fmt.Fprintf(w, "bandar_http_requests_total %d\nbandar_http_duration_seconds_total %f\nbandar_served_bytes_total %d\nbandar_cache_hits_total %d\nbandar_cache_misses_total %d\nbandar_coalesced_total %d\nbandar_upstream_requests_total %d\nbandar_fetch_failures_total %d\nbandar_revalidations_total %d\nbandar_downloaded_bytes_total %d\nbandar_storage_bytes %d\n", h.Requests.Load(), float64(h.DurationNanos.Load())/1e9, h.Served.Load(), s.Hits.Load(), s.Misses.Load(), s.Coalesced.Load(), s.Upstream.Load(), s.Failures.Load(), s.Revalidations.Load(), s.Downloaded.Load(), h.Usage())
+	fmt.Fprintf(w, "bandar_active_downloads %d\nbandar_integrity_failures_total %d\nbandar_gc_runs_total %d\nbandar_gc_blobs_removed_total %d\n", h.Engine.ActiveDownloads(), s.IntegrityFailures.Load(), s.GarbageCollections.Load(), s.CollectedBlobs.Load())
+
+}

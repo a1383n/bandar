@@ -1,0 +1,24 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: Bandar test fixture
+Label: Bandar test fixture
+Suite: stable
+Codename: stable
+Date: Wed, 01 Jan 2020 00:00:00 UTC
+Architectures: amd64
+Components: main
+SHA256:
+ aef76d61170b0f2f7ce76f98cec3bb185278eb42c16a9167ed4ea6e6eddf68a5 271 main/binary-amd64/Packages
+ 813ce55a95726e6607f5d0bbf254f7238e9338656a1a13bf925c79d7a763d5ea 224 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQEzBAEBCgAdFiEEOSzv/8S5i6IQ9SQ8WN1uQexjDrcFAl4L4QEACgkQWN1uQexj
+DreGCggAqWYiK/wkw5nMwRpAYvIGZG3V2A/YiJFHS4Me2pintnErFvQ6ns7tExto
+7HxhfVrUS9zBL6tYfgWGo3Ouy0TlPvNKxJsEvGk04hsWrCS8wyOaGptpETMdj/3M
+yt3a3kbWBZaXXOO+6TBEg4Hko2x8e8UEnThXn+I1RyjHlNdyIGUTsedEXIzWCdhE
+cZOxbBYZxsYP81CBBA+6yz2VqJdeCHX7Xzg5hNhHPCpXwOZDi/OHJ+GKX8Fvu6as
+yOrgzKKRctj5s4iSqJu7ugaeaHST3P19k9Y2qGUh6mPM565w6+Ks62BUYv2REM2I
+OtScCSNWjCc3vwYi4SVbrtORvTn0QQ==
+=qAiY
+-----END PGP SIGNATURE-----

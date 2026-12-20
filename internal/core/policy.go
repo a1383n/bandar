@@ -8,11 +8,12 @@ const (
 	CacheBypass CacheMode = iota
 	CacheRevalidate
 	CacheImmutable
+	CacheReject
 )
 
 type CachePolicy struct {
-	Mode CacheMode
-	TTL time.Duration
+	Mode           CacheMode
+	TTL            time.Duration
 	ExpectedDigest Digest
 }
 

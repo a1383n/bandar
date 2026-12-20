@@ -1,0 +1,9 @@
+Package: bandar-fixture
+Version: 1.0
+Architecture: all
+Maintainer: Bandar fixture <fixture@example.invalid>
+Filename: pool/bandar-fixture_1.0_all.deb
+Size: 630
+SHA256: 4f07c280f50790f9afd4aa9f14a7dab822e32e8acb46f7132bec3cb8475a0308
+Description: Bandar APT test package
+

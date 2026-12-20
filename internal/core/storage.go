@@ -7,6 +7,7 @@ import (
 )
 
 var ErrNotFound = errors.New("resource not found")
+var ErrIntegrity = errors.New("integrity validation failed")
 
 type BlobStore interface {
 	Put(
@@ -36,9 +37,4 @@ type MetadataStore interface {
 		ctx context.Context,
 		entry CacheEntry,
 	) error
-
-	Delete(
-		ctx context.Context,
-		key CacheKey,
-	)
 }
