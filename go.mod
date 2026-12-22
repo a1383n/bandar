@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/ncruces/go-sqlite3 v0.30.5
 	go.yaml.in/yaml/v3 v3.0.4
-	golang.org/x/sys v0.44.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
