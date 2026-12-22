@@ -1,4 +1,17 @@
-# Beta candidate notes (unreleased)
+# Beta 3 release notes
+
+Beta 3 includes the seven dependency updates after v0.1.0-beta.2.
+Docker builds use Go 1.27.5 and Alpine 3.25. The Go module baseline
+remains 1.26.12. The SQLite driver moves to 0.39.0 with its new WASM
+dependency. YAML moves to 3.0.6 and x/sys to 0.51.0. Release checks
+use QEMU action 4.4.0 and Buildx action 4.4.1.
+
+Use the [pilot guide](PILOT.md) to select the published Linux amd64
+image. Back up the entire stopped cache before upgrading. No Bandar
+schema changes are included. Restore the matching beta.2 snapshot
+and image if rollback is needed.
+
+## Beta 2 background
 
 Since v0.1.0-beta.1 the development tree includes read-only public Docker
 registries, public npm and Composer 2 proxies, Alpine repositories,
@@ -10,8 +23,7 @@ The [local pilot](PILOT.md) uses 0.1.0-beta.2-rc.1 and binds to loopback.
 - npm rejects malformed or contradictory integrity data. Test existing
   lockfiles for direct upstream URLs before moving CI traffic.
 
-The expected next version is **v0.1.0-beta.2** if the current commits land
-on master with the existing release history. The automated image target
+The automated image target
 is Linux amd64. ARM64 remains under evaluation.
 
 - Docker supports public pull-through caching only. Preserve the Host header

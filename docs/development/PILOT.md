@@ -1,4 +1,24 @@
-# Bandar 0.1.0-beta.2-rc.1 field trial
+# Bandar field trial
+
+## Published Beta 3 from a source checkout
+
+Use the Compose file from the Beta 3 tag on a Linux amd64 test host.
+The older offline bundle has its own instructions below. Keep the variable
+exported for every Compose command. The pilot never pulls automatically.
+Use a fresh project name if the default volume already contains trial data.
+
+```sh
+export BANDAR_PILOT_IMAGE=ghcr.io/a1383n/bandar:0.1.0-beta.3
+docker pull "$BANDAR_PILOT_IMAGE"
+docker compose -f compose.pilot.yaml config --images
+docker compose -f compose.pilot.yaml up --no-build --wait --wait-timeout 90
+docker compose -f compose.pilot.yaml exec -T bandar bandar version
+curl -fsS http://127.0.0.1:18088/readyz
+```
+
+Expect 0.1.0-beta.3. Continue with [repository tests](#test-before-routing-traffic).
+
+## Local 0.1.0-beta.2-rc.1 bundle
 
 This is a local working-tree candidate based on a16077a, not a published
 GitHub release. The image is for Linux amd64. The standalone binaries are

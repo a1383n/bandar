@@ -5,7 +5,7 @@
 [Dependabot updates 1–7](plans/dependabot-1-7.md) keep Go 1.26.12 as the
 module baseline. Docker builds use Go 1.27.5 and Alpine 3.25. SQLite now
 uses go-sqlite3 v0.39.0 with go-sqlite3-wasm/v6. The original local pilot
-archive predates these changes. Build a fresh image for updated trials.
+archive predates these changes. Use the [pilot image override](PILOT.md) for Beta 3.
 
 ## Local beta 2 candidate
 
