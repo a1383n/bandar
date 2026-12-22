@@ -14,6 +14,12 @@ YAML or environment variables. Domain exclusions retain direct dialing.
 Logs default to JSON at info level. YAML and environment settings can select
 text output and debug, info, warn, or error verbosity.
 
+## Release automation
+
+The [beta release workflow](RELEASES.md) runs after CI verification on
+`master`. Local verification covered the initial beta, the next beta after a
+fix, documentation-only changes, and the version embedded in the amd64 image.
+
 ## Release gaps
 
 - Signed Release and selected canonical index verification are implemented with

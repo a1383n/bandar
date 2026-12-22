@@ -24,3 +24,42 @@ jobs:
         run: docker compose logs --no-color
       - if: always()
         run: docker compose down
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [verify, image]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: bandar-master-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: .github/release/package-lock.json
+      - run: npm ci --prefix .github/release
+      - name: Publish Bandar beta
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "A newer master revision will handle the release."
+            exit 0
+          fi
+          if [ -z "$(git tag --list 'v[0-9]*' --merged HEAD)" ]; then
+            baseline="$(git rev-list --max-parents=0 HEAD)"
+            if [ -z "$(git ls-remote --heads origin refs/heads/stable)" ]; then
+              git push origin "$baseline:refs/heads/stable"
+            fi
+            git tag v0.0.0 "$baseline"
+            export BANDAR_RELEASE_SEED=1
+          fi
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          node .github/release/run.mjs

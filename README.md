@@ -189,6 +189,18 @@ process owns a data directory. Startup and idle sweeps reclaim unreferenced
 content. Sustained traffic can defer GC, and storage saturation fails new fills
 until resources are available. See [current limitations](docs/development/STATUS.md).
 
+## Published beta images
+
+After the first successful release workflow, GitHub Packages contains the
+Linux amd64 beta image. Use an exact release tag to run a published image:
+
+```sh
+docker pull ghcr.io/a1383n/bandar:0.1.0-beta.1
+```
+
+See the [release workflow guide](docs/development/RELEASES.md) for release
+rules and how to run the image with Compose.
+
 ## Build from source
 
 With Go 1.26.12 installed, run `make build` then
