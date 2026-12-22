@@ -110,3 +110,9 @@ func (s *Store) PruneExpired(ctx context.Context, cutoff time.Time) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM cache_entries WHERE julianday(json_extract(entry,'$.ExpireAt')) <= julianday(?)`, cutoff.UTC().Format(time.RFC3339Nano))
 	return err
 }
+
+// Delete removes only the requested mapping. GC owns unreferenced blobs.
+func (s *Store) Delete(ctx context.Context, k core.CacheKey) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM cache_entries WHERE repository=? AND path=? AND query=? AND variant=?", k.Repository, k.Path, k.Query, k.Variant)
+	return err
+}

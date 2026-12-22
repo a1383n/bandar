@@ -1,7 +1,7 @@
 # System architecture
 
 [ADR 0001](../adr/0001-architecture.md) governs the modular monolith.
-The command wires YAML configuration, HTTP gateway, APT policy, cache engine,
+The command wires YAML configuration, HTTP gateway, APT and optional OCI policies, cache engine,
 upstream transport, SQLite metadata, and the filesystem adapter. Core models
 have no concrete protocol or storage imports.
 
@@ -30,3 +30,10 @@ have no concrete protocol or storage imports.
 
 See [the storage and trust decision](../adr/0002-storage-and-archive-trust.md)
 and [status](../development/STATUS.md) for the guarantees and current limits.
+
+[ADR 0004](../adr/0004-proxy-controls.md) extends the initial design with host
+routing, management controls, and optional fallback.
+[ADR 0003](../adr/0003-docker-proxy.md) defines the Docker proxy boundary.
+The OCI client fixes manifest Accept types and obtains anonymous tokens
+from auth.docker.io for Docker Hub. Registry responses can supply an
+additional digest constraint before publication.

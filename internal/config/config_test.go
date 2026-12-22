@@ -12,11 +12,20 @@ func TestLoad(t *testing.T) {
 	base := "repositories:\n  - name: test\n    type: apt\n    upstream: https://example.invalid/debian\n    metadata_ttl: 2m\n"
 	t.Setenv("BANDAR_LISTEN", "127.0.0.1:8081")
 	t.Setenv("BANDAR_DATA", "cache")
+	docker := "  - name: hub\n    type: docker\n    upstream: https://registry-1.docker.io\n"
 	for _, tc := range []struct {
 		name, body string
 		valid      bool
 	}{
 		{"valid", base, true},
+		{"mixed", base + docker, true},
+		{"multiple hosts", base + docker + "    host: one.example\n" + strings.Replace(docker, "name: hub", "name: second", 1) + "    host: two.example\n", true},
+		{"duplicate hosts", base + docker + "    host: one.example\n" + strings.Replace(docker, "name: hub", "name: second", 1) + "    host: ONE.example\n", false},
+		{"stale bound", base + "    stale_if_error: 25h\n", false},
+		{"prefetch missing interval", base + "    prefetch: [pool/a]\n", false},
+		{"duplicate registry", base + docker + strings.Replace(docker, "name: hub", "name: second", 1), false},
+		{"docker keyring", base + docker + "    keyring: file\n", false},
+		{"docker prefix", base + strings.Replace(docker, ".io", ".io/path", 1), false},
 		{"unknown", base + "surprise: true\n", false},
 		{"documents", base + "---\ndata: cache\n", false},
 		{"duplicate", base + "  - name: test\n    type: apt\n    upstream: https://example.invalid\n", false},

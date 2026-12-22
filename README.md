@@ -2,9 +2,10 @@
 
 **Your packages. Closer to home.**
 
-Bandar is a Linux-first APT pull-through proxy and cache for Debian and Ubuntu.
+Bandar is a Linux-first pull-through proxy for APT and public Docker images.
+See the [development build guide](docs/development/PROXY_PREVIEW.md) for local tests, multi-registry routing, cache controls and the dashboard.
 It uses Go's HTTP stack, a local SHA-256 blob store, and a SQLite WAL index.
-The command wires a protocol-aware APT adapter into protocol-independent cache
+The command wires APT and optional Docker proxy adapters into protocol-independent cache
 orchestration. See the [architecture overview](docs/architecture/overview.md).
 
 ## Quick start with Docker
@@ -95,6 +96,39 @@ proxy:
   exclude_domains: ["archive.ubuntu.com"]
 ```
 
+## Docker pull-through proxy (preview)
+
+Append one entry to the existing `repositories` list and restart Bandar.
+
+```yaml
+  - name: dockerhub
+    type: docker
+    upstream: https://registry-1.docker.io
+    metadata_ttl: 1m
+```
+
+With the default Compose port and a local Docker daemon, try an explicit pull.
+
+```sh
+curl -fsS http://127.0.0.1:8088/v2/
+docker pull 127.0.0.1:8088/library/alpine:latest
+```
+
+Use a TLS reverse proxy for remote clients. Anyone with access can pull
+public content through the configured origin. The repository name is internal.
+One registry can omit `host`. Multiple registries require distinct hostnames.
+Client credentials are ignored. Anonymous Bearer tokens are scoped to a
+repository and cached in memory. Docker Hub uses auth.docker.io. Other
+registries need anonymous access or a same-origin HTTPS Bearer realm. HTTP origins require explicit `allow_private: true`
+and should be limited to trusted test networks.
+
+GET and HEAD support Docker schema 2, OCI manifests, image indexes and
+SHA-256 blobs. Clients select the platform. Tags revalidate after the configured
+TTL. Digest requests have a one-year freshness ceiling. Upstream cache rules
+can shorten both. A cold HEAD fetches the complete object. Manifests are
+limited to 2 MiB and layers must fit the artifact and transfer limits.
+Push, delete, tag listing and private images are unsupported.
+
 ## Use Bandar from APT
 
 The example routes Ubuntu, Ubuntu security, and Debian repositories. Change
@@ -141,7 +175,7 @@ docker compose logs -f bandar
 Set `logging.access: true` to log HTTP status, duration in milliseconds,
 and cache lookup result at info level. A stale or missing cache entry logs
 `miss`, a fresh entry logs `hit`, and uncached proxying logs `bypass`.
-Requests without a cache decision log `none`. Health and metrics endpoints
+Explicit outage fallback logs `stale`. Requests without a cache decision log `none`. Health and metrics endpoints
 are excluded. Access records omit URLs, client addresses, and headers.
 
 ### Outbound proxy
@@ -173,8 +207,9 @@ or a Compose service name for an external proxy.
 Bandar serves configured public repositories to clients on a trusted network.
 Use a TLS-terminating reverse proxy and network or client access controls if
 exposing it beyond that boundary. It accepts fixed origins, verifies upstream
-HTTPS certificates, checks actual dial addresses, and rejects cross-origin
-redirects and client-controlled origin URLs. Private or authenticated artifact
+HTTPS certificates, checks actual dial addresses, and rejects client-controlled
+origin URLs. Cross-origin redirects are blocked except for selected HTTPS
+Docker Hub blob delivery hosts. Private or authenticated artifact
 sharing is outside the deployment model. Keep the data directory and its parents
 under operator control and use a local filesystem with hard links and file sync.
 
@@ -186,7 +221,8 @@ SHA-512 record and size. A local SHA-256 blob ID does not imply upstream
 authentication. Pool downloads rely on APT for signed package-checksum validation.
 
 Fresh cached objects are available offline. Stale objects require successful
-revalidation, and 304 responses never extend signed expiry. For mirrors without
+revalidation unless optional digest-only fallback applies. HTTP 304 responses
+never extend signed expiry. For mirrors without
 by-hash, distinct requests for Release and mutable indexes can cross a mirror
 update. APT retains the final consistency check across those requests.
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 )
 
 type Handler struct {
+	AdminToken       string
 	AccessLog        bool
 	MaxArtifactBytes int64
 	Engine           *cache.Engine
@@ -50,6 +52,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *string) {
+	if strings.HasPrefix(r.URL.Path, "/admin/") {
+		h.admin(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -69,13 +75,34 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 		h.metrics(w)
 		return
 	}
+	registry := strings.HasPrefix(r.URL.Path, "/v2/")
 	name, path, ok := parseRoute(r)
+	if registry {
+		host := r.Host
+		if v, _, err := net.SplitHostPort(host); err == nil {
+			host = v
+		}
+		for n, repo := range h.Repositories {
+			if repo.Protocol.Name() == "docker" && (repo.Host == "" || strings.EqualFold(repo.Host, host)) {
+				name, path, ok = n, strings.TrimPrefix(r.URL.Path, "/"), r.URL.RawQuery == "" && !r.URL.ForceQuery && r.URL.RawPath == "" && len(r.URL.Path) <= 4096
+				break
+			}
+		}
+		if ok {
+			w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
+			if path == "v2/" {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, "{}")
+				return
+			}
+		}
+	}
 	if !ok {
 		http.Error(w, "invalid repository path", http.StatusBadRequest)
 		return
 	}
 	repo, ok := h.Repositories[name]
-	if !ok {
+	if !ok || registry != (repo.Protocol.Name() == "docker") {
 		http.NotFound(w, r)
 		return
 	}
@@ -102,6 +129,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 				}
 			}
 		})
+		if limited(w, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, core.ErrNotFound):
 			http.NotFound(w, r)
@@ -114,6 +144,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 	}
 	entry, result, err := h.Engine.Resolve(r.Context(), repo, path)
 	*cacheResult = result
+	if limited(w, err) {
+		return
+	}
+	if result == "stale" {
+		w.Header().Set("Cache-Status", "Bandar; fwd=stale")
+	}
 	switch {
 	case errors.Is(err, core.ErrNotFound) || entry.Status == http.StatusNotFound && err == nil:
 		http.NotFound(w, r)
@@ -141,6 +177,10 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 		http.Error(w, "cached resource cannot be read", http.StatusInternalServerError)
 		return
 	}
+	if registry {
+		w.Header().Set("Docker-Content-Digest", "sha256:"+entry.Blob.Digest.Value)
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
 	if entry.ContentType != "" {
 		w.Header().Set("Content-Type", entry.ContentType)
 	}
@@ -150,7 +190,11 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 	if entry.ETag != "" {
 		w.Header().Set("ETag", entry.ETag)
 	}
-	w.Header().Set("Cache-Control", "no-cache")
+	if result == "stale" {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	modified, _ := http.ParseTime(entry.LastModified)
 	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served}, r, path, modified, content)
 }
@@ -215,6 +259,11 @@ func (w countWriter) Write(p []byte) (int, error) {
 
 func (h *Handler) metrics(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	for name, repo := range h.Repositories {
+		if m := repo.Metrics; m != nil {
+			fmt.Fprintf(w, "bandar_repository_hits_total{repository=%q} %d\nbandar_repository_misses_total{repository=%q} %d\nbandar_repository_stale_total{repository=%q} %d\nbandar_repository_failures_total{repository=%q} %d\n", name, m.Hits.Load(), name, m.Misses.Load(), name, m.Stale.Load(), name, m.Failures.Load())
+		}
+	}
 	s := &h.Engine.Stats
 	fmt.Fprintf(w, "bandar_http_requests_total %d\nbandar_http_duration_seconds_total %f\nbandar_served_bytes_total %d\nbandar_cache_hits_total %d\nbandar_cache_misses_total %d\nbandar_coalesced_total %d\nbandar_upstream_requests_total %d\nbandar_fetch_failures_total %d\nbandar_revalidations_total %d\nbandar_downloaded_bytes_total %d\nbandar_storage_bytes %d\n", h.Requests.Load(), float64(h.DurationNanos.Load())/1e9, h.Served.Load(), s.Hits.Load(), s.Misses.Load(), s.Coalesced.Load(), s.Upstream.Load(), s.Failures.Load(), s.Revalidations.Load(), s.Downloaded.Load(), h.Usage())
 	fmt.Fprintf(w, "bandar_active_downloads %d\nbandar_integrity_failures_total %d\nbandar_gc_runs_total %d\nbandar_gc_blobs_removed_total %d\n", h.Engine.ActiveDownloads(), s.IntegrityFailures.Load(), s.GarbageCollections.Load(), s.CollectedBlobs.Load())

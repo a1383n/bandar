@@ -16,6 +16,10 @@ import (
 )
 
 type Repository struct {
+	Host              string        `yaml:"host"`
+	StaleIfError      time.Duration `yaml:"stale_if_error"`
+	Prefetch          []string      `yaml:"prefetch"`
+	RefreshInterval   time.Duration `yaml:"refresh_interval"`
 	Keyring           string        `yaml:"keyring"`
 	RequireValidUntil bool          `yaml:"require_valid_until"`
 	Name              string        `yaml:"name"`
@@ -124,16 +128,39 @@ func Load(path string) (Config, error) {
 	if len(c.Repositories) == 0 || len(c.Repositories) > 256 {
 		return c, errors.New("configure 1 to 256 repositories")
 	}
+	hosts := map[string]bool{}
 	seen := map[string]bool{}
 	for i := range c.Repositories {
 		r := &c.Repositories[i]
-		if !repoName.MatchString(r.Name) || seen[r.Name] || r.Type != "apt" {
+		if !repoName.MatchString(r.Name) || seen[r.Name] || (r.Type != "apt" && r.Type != "docker") {
 			return c, fmt.Errorf("invalid repository name or protocol at index %d", i)
 		}
 		seen[r.Name] = true
 		u, e := url.Parse(r.Upstream)
 		if e != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			return c, fmt.Errorf("invalid upstream at index %d", i)
+		}
+		if r.Type == "docker" {
+			r.Host = strings.ToLower(r.Host)
+			if r.Host != "" {
+				if len(r.Host) > 253 {
+					return c, errors.New("registry hostname too long")
+				}
+				for part := range strings.SplitSeq(r.Host, ".") {
+					if !domainLabel.MatchString(part) {
+						return c, errors.New("invalid registry hostname")
+					}
+				}
+			}
+			if hosts[r.Host] || hosts[""] || (r.Host == "" && len(hosts) > 0) || r.Keyring != "" || r.RequireValidUntil || (u.Path != "" && u.Path != "/") || u.RawPath != "" || (u.Scheme != "https" && !r.AllowPrivate) {
+				return c, fmt.Errorf("invalid or duplicate Docker proxy at index %d", i)
+			}
+			hosts[r.Host] = true
+		} else if r.Host != "" {
+			return c, errors.New("host requires docker")
+		}
+		if r.StaleIfError < 0 || r.StaleIfError > 24*time.Hour || len(r.Prefetch) > 32 || (len(r.Prefetch) > 0 && r.RefreshInterval < time.Minute) || (len(r.Prefetch) == 0 && r.RefreshInterval != 0) {
+			return c, errors.New("invalid stale or prefetch settings")
 		}
 		if r.MetadataTTL == 0 {
 			r.MetadataTTL = time.Minute

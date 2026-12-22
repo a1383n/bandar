@@ -28,6 +28,7 @@ type BlobStore interface {
 }
 
 type MetadataStore interface {
+	Delete(context.Context, CacheKey) error
 	Get(
 		ctx context.Context,
 		key CacheKey,

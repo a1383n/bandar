@@ -1,5 +1,12 @@
 # Project status
 
+## Docker proxy preview
+
+Optional Docker origins serve read-only pulls alongside APT. See the
+[operator guide](PROXY_PREVIEW.md) and [development checks](plans/proxy-preview.md).
+[Verification and limits](plans/docker-proxy.md) include a local Docker
+Engine pull. Live Docker Hub compatibility remains unverified.
+
 ## Development preview
 
 The CLI serves configured APT repositories. Unit and integration tests verify
@@ -32,8 +39,8 @@ fix, documentation-only changes, and the version embedded in the amd64 image.
   or client session snapshot across mutable paths. The live smoke checks passed;
   an actual mirror rollover still needs observation.
 - Unclassified resources use a size-limited bypass and require a known upstream length.
-  Authenticated origins and background revalidation are
-  outside the supported configuration.
+  Private origins requiring credentials are unsupported. Background refresh
+  is opt-in for explicitly configured cache paths.
 - Sweeps require quiescence. Sustained activity can defer GC. The capacity
   limit covers blobs and staged writes. SQLite files and verifier scratch
   files are outside that accounting. Crash and disk-full fault injection,
@@ -41,7 +48,7 @@ fix, documentation-only changes, and the version embedded in the amd64 image.
 - The multi-platform image workflow is unverified here. The public Go
   vulnerability database endpoint returned HTTP 403 in this environment.
 
-## Latest verification
+## Earlier APT verification
 
 Formatting, vet, unit and integration tests, and race detection passed. The
 integration suite exercised 52.2% of statements across internal packages under

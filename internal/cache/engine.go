@@ -30,12 +30,19 @@ type Protocol interface {
 	ValidateMetadata(context.Context, string, []byte, func(string) ([]byte, error)) (time.Time, error)
 }
 
+type responseVerifier interface {
+	ResponseDigest(string, http.Header) (core.Digest, error)
+}
+
 type Repository struct {
-	Slots    chan struct{}
-	Identity string
-	Origin   *url.URL
-	Client   *http.Client
-	Protocol Protocol
+	Host         string
+	StaleIfError time.Duration
+	Metrics      *RepositoryMetrics
+	Slots        chan struct{}
+	Identity     string
+	Origin       *url.URL
+	Client       *http.Client
+	Protocol     Protocol
 }
 
 type flight struct {
@@ -81,13 +88,20 @@ func (e *Engine) Open(ctx context.Context, entry core.CacheEntry) (io.ReadCloser
 }
 
 func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (core.CacheEntry, string, error) {
+	return e.resolve(ctx, repo, path, false)
+}
+
+func (e *Engine) resolve(ctx context.Context, repo Repository, path string, force bool) (entry core.CacheEntry, result string, err error) {
+	if repo.Metrics != nil {
+		defer func() { repo.Metrics.record(result, err) }()
+	}
 	key := core.CacheKey{Repository: repo.Identity, Path: path}
 	policy := repo.Protocol.Policy(key)
 	if policy.Mode == core.CacheReject || policy.Mode == core.CacheBypass {
 		return core.CacheEntry{}, "none", core.ErrNotFound
 	}
 	old, err := e.metadata.Get(ctx, key)
-	if err == nil && time.Now().Before(old.ExpireAt) {
+	if !force && err == nil && time.Now().Before(old.ExpireAt) {
 		e.Stats.Hits.Add(1)
 		return old, "hit", nil
 	}
@@ -118,7 +132,7 @@ func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (cor
 			e.mu.Unlock()
 			return old, "miss", ErrBusy
 		}
-		go e.run(f, repo, key, policy)
+		go e.run(f, repo, key, policy, force)
 	} else {
 		e.Stats.Coalesced.Add(1)
 	}
@@ -127,19 +141,22 @@ func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (cor
 	case <-ctx.Done():
 		return old, "miss", ctx.Err()
 	case <-f.done:
+		if !force && canFallback(repo, policy, old, f.err, time.Now()) {
+			return old, "stale", nil
+		}
 		return f.entry, "miss", f.err
 	}
 }
 
 var ErrBusy = errors.New("download concurrency exhausted")
 
-func (e *Engine) run(f *flight, repo Repository, key core.CacheKey, policy core.CachePolicy) {
+func (e *Engine) run(f *flight, repo Repository, key core.CacheKey, policy core.CachePolicy, force bool) {
 	defer e.workers.Done()
 	defer e.lifecycle.RUnlock()
 	ctx, cancel := context.WithTimeout(e.ctx, e.timeout)
 	defer cancel()
 	if release, ok := takeRepositorySlot(repo); ok {
-		f.entry, f.err = e.fetch(ctx, repo, key, policy)
+		f.entry, f.err = e.fetch(ctx, repo, key, policy, force)
 		release()
 	} else {
 		f.err = ErrBusy
@@ -157,13 +174,13 @@ func (e *Engine) run(f *flight, repo Repository, key core.CacheKey, policy core.
 	e.mu.Unlock()
 }
 
-func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, policy core.CachePolicy) (core.CacheEntry, error) {
+func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, policy core.CachePolicy, force bool) (core.CacheEntry, error) {
 	// Recheck because another flight might have finished after the initial lookup.
 	old, err := e.metadata.Get(ctx, key)
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		return old, err
 	}
-	if err == nil && time.Now().Before(old.ExpireAt) {
+	if !force && err == nil && time.Now().Before(old.ExpireAt) {
 		return old, nil
 	}
 	peer := func(path string) ([]byte, error) { return e.metadataPeer(ctx, repo, path) }
@@ -179,15 +196,28 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 		return old, err
 	}
 	req.Header.Set("Accept-Encoding", "identity")
+	if force {
+		req.Header.Set("Cache-Control", "no-cache")
+	}
 	if old.Status == http.StatusOK && old.Generation == integrity.Generation {
-		req.Header.Set("If-None-Match", old.ETag)
-		req.Header.Set("If-Modified-Since", old.LastModified)
+		if old.ETag != "" {
+			req.Header.Set("If-None-Match", old.ETag)
+		}
+		if old.LastModified != "" {
+			req.Header.Set("If-Modified-Since", old.LastModified)
+		}
 	}
 	response, err := e.do(repo.Client, req)
 	if err != nil {
+		if transientNetwork(err) {
+			return old, errUnavailable
+		}
 		return old, errors.New("upstream request failed")
 	}
 	defer response.Body.Close()
+	if err := upstreamStatus(response); err != nil {
+		return old, err
+	}
 	now := time.Now()
 	ttl, err := freshness(response.Header, policy.TTL)
 	if err != nil {
@@ -204,6 +234,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 		if response.Header.Get("Cache-Control") == "" {
 			ttl = 0
 		}
+		old.AllowStale = old.AllowStale && permitsFallback(response.Header)
 		old.ExpireAt = capExpiry(now.Add(ttl), old.SignedUntil)
 		if !old.SignedUntil.IsZero() && !now.Before(old.SignedUntil) {
 			return old, errors.New("signed metadata expired")
@@ -213,7 +244,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	case http.StatusNotFound:
 		entry := core.CacheEntry{Key: key, Status: http.StatusNotFound, CreatedAt: now, ExpireAt: now.Add(min(ttl, e.NegativeTTL))}
 		if !entry.ExpireAt.After(now) {
-			return entry, nil
+			return entry, e.metadata.Delete(ctx, key)
 		}
 		return entry, e.metadata.Put(ctx, entry)
 	case http.StatusOK:
@@ -223,7 +254,19 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	if response.Header.Get("Content-Range") != "" {
 		return old, errors.New("partial upstream representation")
 	}
-	entry := core.CacheEntry{Key: key, Status: http.StatusOK, CreatedAt: now, ContentType: response.Header.Get("Content-Type"), ContentEncoding: response.Header.Get("Content-Encoding"), ETag: response.Header.Get("ETag"), LastModified: response.Header.Get("Last-Modified")}
+	entry := core.CacheEntry{AllowStale: policy.Mode == core.CacheImmutable && permitsFallback(response.Header), Key: key, Status: http.StatusOK, CreatedAt: now, ContentType: response.Header.Get("Content-Type"), ContentEncoding: response.Header.Get("Content-Encoding"), ETag: response.Header.Get("ETag"), LastModified: response.Header.Get("Last-Modified")}
+	if verifier, ok := repo.Protocol.(responseVerifier); ok {
+		d, err := verifier.ResponseDigest(key.Path, response.Header)
+		if err != nil {
+			return old, err
+		}
+		if d.Algorithm != "" {
+			if policy.ExpectedDigest.Algorithm != "" && d != policy.ExpectedDigest {
+				return old, core.ErrIntegrity
+			}
+			policy.ExpectedDigest = d
+		}
+	}
 	var source io.Reader = response.Body
 	if repo.Protocol.Metadata(key.Path) {
 		const limit = 2 << 20
@@ -232,10 +275,10 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 			return old, err
 		}
 		if len(body) > limit {
-			return old, errors.New("Release metadata exceeds size limit")
+			return old, errors.New("repository metadata exceeds size limit")
 		}
 		if entry.ContentEncoding != "" && entry.ContentEncoding != "identity" {
-			return old, errors.New("unexpected Release content encoding")
+			return old, errors.New("unexpected metadata content encoding")
 		}
 		entry.SignedUntil, err = repo.Protocol.ValidateMetadata(ctx, key.Path, body, peer)
 		if err != nil {
@@ -333,6 +376,9 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 		return nil, errors.New("cannot fetch detached signature pair")
 	}
 	defer response.Body.Close()
+	if err := upstreamStatus(response); err != nil {
+		return nil, err
+	}
 	if response.StatusCode == http.StatusNotFound {
 		return nil, core.ErrNotFound
 	}
@@ -436,6 +482,9 @@ func (e *Engine) Bypass(ctx context.Context, repo Repository, method, path strin
 		return errors.New("upstream request failed")
 	}
 	defer response.Body.Close()
+	if err := upstreamStatus(response); err != nil {
+		return err
+	}
 	if response.StatusCode == http.StatusNotFound {
 		return core.ErrNotFound
 	}
