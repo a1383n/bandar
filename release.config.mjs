@@ -5,7 +5,9 @@ export default {
     ["@semantic-release/commit-analyzer", {
       releaseRules: [{ breaking: true, release: "minor" }],
     }],
-    "@semantic-release/release-notes-generator",
+    ["@semantic-release/release-notes-generator", {
+      linkCompare: process.env.BANDAR_RELEASE_SEED !== "1",
+    }],
     "@semantic-release/changelog",
     "./.github/release/container.mjs",
     ["@semantic-release/git", {

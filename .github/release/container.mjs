@@ -20,8 +20,6 @@ export function verifyRelease(_config, { cwd, lastRelease, nextRelease }) {
   // semantic-release has already calculated the version and commit range.
   // Remove the temporary baseline before it pushes release tags.
   execFileSync("git", ["tag", "-d", "v0.0.0"], { cwd, stdio: "inherit" });
-  // Link the first changelog to the real baseline commit.
-  delete lastRelease.gitTag;
 }
 
 export function prepare(_config, { nextRelease }) {

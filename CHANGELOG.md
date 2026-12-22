@@ -1,4 +1,4 @@
-# [0.1.0-beta.1](https://github.com/a1383n/bandar/compare/v0.0.0...v0.1.0-beta.1) (2026-12-22)
+# [0.1.0-beta.1](https://github.com/a1383n/bandar/compare/7527b5479241f87f8b813da80c73802984911496...v0.1.0-beta.1) (2026-12-22)
 
 ### Features
 
