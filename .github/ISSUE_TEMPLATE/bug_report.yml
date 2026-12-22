@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a reproducible problem with Bandar.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, use [private reporting](https://github.com/a1383n/bandar/blob/dev/SECURITY.md).
+        Remove tokens, credentials, private URLs and identifying information.
+  - type: input
+    id: version
+    attributes:
+      label: Bandar version
+      description: Include the version shown at / or the exact commit or image digest.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include OS, architecture, installation method, client version and relevant proxy settings.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest safe example. Does it happen on the first request, repeat requests or after a restart?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+      description: Include the HTTP status and cache_result if available.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs or configuration excerpt
+      render: text

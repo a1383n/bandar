@@ -1,5 +1,11 @@
 # Project status
 
+The [contribution guide](../../CONTRIBUTING.md), [support guide](../../SUPPORT.md)
+and [security policy](../../SECURITY.md) cover public participation.
+GitHub issue forms, a pull request template and weekly Dependabot checks
+are configured in the repository. Private reporting requires a separate
+GitHub setting. See the [maintainer checklist](MAINTAINERS.md).
+
 See [unreleased beta notes](BETA.md) and [short compatibility checks](plans/beta-check.md).
 
 APT now checks both SHA256 and SHA512 records for duplicate entries, malformed

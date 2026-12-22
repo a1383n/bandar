@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Help and troubleshooting
+    url: https://github.com/a1383n/bandar/blob/dev/SUPPORT.md
+    about: Find setup instructions and learn what to include in a question.
+  - name: Report a security concern privately
+    url: https://github.com/a1383n/bandar/blob/dev/SECURITY.md
+    about: Read the security policy before sharing any details.

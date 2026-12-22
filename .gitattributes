@@ -18,7 +18,7 @@ tests/fixtures/apt/**/Packages -text !eol whitespace=-blank-at-eof
 /.agents export-ignore
 /.github export-ignore
 /AGENTS.md export-ignore
-/CONTRIBUTING.md export-ignore
+/.editorconfig export-ignore
 /release.config.mjs export-ignore
 /docs/development/plans export-ignore
 /tests export-ignore

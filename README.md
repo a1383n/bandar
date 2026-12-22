@@ -249,7 +249,11 @@ Use port **8080** in the client examples for this standalone configuration.
 
 ## Contributing
 
-Start with the [contribution guide](CONTRIBUTING.md) and [roadmap](docs/development/ROADMAP.md).
+For setup questions, see [support](SUPPORT.md). To [report a bug or propose a feature](https://github.com/a1383n/bandar/issues/new/choose),
+include a short example with private details removed.
+
+Read the [contribution guide](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md)
+and [roadmap](docs/development/ROADMAP.md).
 Run the checks relevant to your change.
 
 | Command | Coverage |

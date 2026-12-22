@@ -1,0 +1,26 @@
+name: Feature request
+description: Propose a change to an operator or client workflow.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/a1383n/bandar/blob/dev/docs/development/ROADMAP.md) and existing issues first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the client, deployment and current limitation without private data.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What would success look like?
+      description: Give a concrete example that someone could test.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds and trade-offs
+      description: Mention alternatives and any effects on compatibility, trust or resource use.
