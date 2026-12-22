@@ -2,9 +2,9 @@ package gateway
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +16,10 @@ import (
 )
 
 type Handler struct {
+	rendering        atomic.Int32
+	Monitor          Monitor
+	AdminToken       string
+	AccessLog        bool
 	MaxArtifactBytes int64
 	Engine           *cache.Engine
 	Repositories     map[string]cache.Repository
@@ -27,12 +31,36 @@ type Handler struct {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	h.Monitor.Active.Add(1)
+	recorder := &statusWriter{ResponseWriter: w, status: 200}
+	w = recorder
 	defer func() {
 		elapsed := time.Since(start)
+		h.Monitor.Active.Add(-1)
+		h.Monitor.record(r.Method, recorder.status, elapsed)
 		h.Requests.Add(1)
 		h.DurationNanos.Add(uint64(elapsed))
-		slog.DebugContext(r.Context(), "HTTP request completed", "duration_ms", float64(elapsed)/float64(time.Millisecond))
 	}()
+	switch r.URL.Path {
+	case "/healthz", "/readyz", "/metrics":
+		h.serve(w, r, new(string))
+		return
+	}
+	cacheResult := "none"
+	if !h.AccessLog || !slog.Default().Enabled(r.Context(), slog.LevelInfo) {
+		h.serve(w, r, &cacheResult)
+		return
+	}
+	h.serve(recorder, r, &cacheResult)
+	slog.InfoContext(r.Context(), "HTTP access", "status", recorder.status,
+		"duration_ms", float64(time.Since(start))/float64(time.Millisecond), "cache_result", cacheResult)
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *string) {
+	if strings.HasPrefix(r.URL.Path, "/admin/") {
+		h.admin(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -45,6 +73,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	switch r.URL.Path {
+	case "/":
+		h.home(w, r)
+		return
 	case "/healthz", "/readyz":
 		w.WriteHeader(http.StatusOK)
 		return
@@ -52,23 +83,58 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.metrics(w)
 		return
 	}
+	registry := strings.HasPrefix(r.URL.Path, "/v2/")
 	name, path, ok := parseRoute(r)
+	base := ""
+	if !registry {
+		if n, p, b, matched := h.packageRoute(r); matched {
+			name, path, base, ok = n, p, b, b != ""
+		}
+	}
+	if registry {
+		host := r.Host
+		if v, _, err := net.SplitHostPort(host); err == nil {
+			host = v
+		}
+		for n, repo := range h.Repositories {
+			if repo.Protocol.Name() == "docker" && (repo.Host == "" || strings.EqualFold(repo.Host, host)) {
+				name, path, ok = n, strings.TrimPrefix(r.URL.Path, "/"), r.URL.RawQuery == "" && !r.URL.ForceQuery && r.URL.RawPath == "" && len(r.URL.Path) <= 4096
+				break
+			}
+		}
+		if ok {
+			w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
+			if path == "v2/" {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, "{}")
+				return
+			}
+		}
+	}
 	if !ok {
 		http.Error(w, "invalid repository path", http.StatusBadRequest)
 		return
 	}
 	repo, ok := h.Repositories[name]
-	if !ok {
+	if !ok || registry != (repo.Protocol.Name() == "docker") {
 		http.NotFound(w, r)
 		return
 	}
 	release, ok := h.Engine.ReadLease()
 	if !ok {
-		http.Error(w, "cache maintenance in progress", http.StatusServiceUnavailable)
+		busy(w)
 		return
 	}
 	defer release()
 	if repo.Protocol.Policy(core.CacheKey{Path: path}).Mode == core.CacheBypass {
+		if base != "" {
+			h.search(w, r, repo, path, cacheResult)
+			return
+		}
+		*cacheResult = "bypass"
+		if repo.Metrics != nil {
+			repo.Metrics.Bypass.Add(1)
+		}
 		err := h.Engine.Bypass(r.Context(), repo, r.Method, path, h.MaxArtifactBytes, func(response *http.Response) {
 			for _, name := range []string{"Content-Type", "Content-Encoding"} {
 				if value := response.Header.Get(name); value != "" {
@@ -79,48 +145,81 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusOK)
 			if r.Method == http.MethodGet {
-				if _, err := io.Copy(countWriter{ResponseWriter: w, count: &h.Served}, response.Body); err != nil {
+				if _, err := io.Copy(countWriter{ResponseWriter: w, count: &h.Served, repo: repo.Metrics}, response.Body); err != nil {
 					slog.Warn("bypass stream interrupted", "repository", name)
 				}
 			}
 		})
+		if limited(w, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, core.ErrNotFound):
 			http.NotFound(w, r)
 		case errors.Is(err, cache.ErrBusy):
-			http.Error(w, "download capacity unavailable", http.StatusServiceUnavailable)
+			busy(w)
 		case err != nil:
 			http.Error(w, "repository resource unavailable", http.StatusBadGateway)
 		}
 		return
 	}
-	entry, err := h.Engine.Resolve(r.Context(), repo, path)
-	switch {
-	case errors.Is(err, core.ErrNotFound) || entry.Status == http.StatusNotFound && err == nil:
-		http.NotFound(w, r)
-		return
-	case errors.Is(err, cache.ErrBusy):
-		http.Error(w, "download capacity unavailable", http.StatusServiceUnavailable)
-		return
-	case err != nil:
-		slog.Warn("repository fetch failed", "repository", name, "reason", err.Error())
-		http.Error(w, "repository resource unavailable", http.StatusBadGateway)
+	entry, result, err := h.Engine.Resolve(r.Context(), repo, path)
+	var file io.ReadCloser
+	for attempt := 0; ; attempt++ {
+		*cacheResult = result
+		if limited(w, err) {
+			return
+		}
+		if result == "stale" {
+			w.Header().Set("Cache-Status", "Bandar; fwd=stale")
+		}
+		switch {
+		case errors.Is(err, core.ErrNotFound) || entry.Status == http.StatusNotFound && err == nil:
+			http.NotFound(w, r)
+			return
+		case errors.Is(err, cache.ErrBusy):
+			busy(w)
+			return
+		case err != nil:
+			slog.Warn("repository fetch failed", "repository", name)
+			http.Error(w, "repository resource unavailable", http.StatusBadGateway)
+			return
+		}
+		if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
+			http.Error(w, "repository metadata expired", http.StatusBadGateway)
+			return
+		}
+		file, err = h.Engine.Open(r.Context(), entry)
+		if attempt == 0 && result != "stale" && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrIntegrity)) {
+			if errors.Is(err, core.ErrIntegrity) {
+				h.Engine.Stats.IntegrityFailures.Add(1)
+			}
+			entry, result, err = h.Engine.Repair(r.Context(), repo, path)
+			continue
+		}
+		if err != nil {
+			http.Error(w, "cached resource unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		break
+	}
+	defer file.Close()
+	if renderer, ok := repo.Protocol.(packageRenderer); ok && repo.Protocol.Metadata(path) {
+		h.renderMetadata(w, r, renderer, path, base, file, repo.Metrics)
 		return
 	}
 	if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
 		http.Error(w, "repository metadata expired", http.StatusBadGateway)
 		return
 	}
-	file, err := h.Engine.Open(r.Context(), entry)
-	if err != nil {
-		http.Error(w, "cached resource unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	defer file.Close()
 	content, ok := file.(io.ReadSeeker)
 	if !ok {
 		http.Error(w, "cached resource cannot be read", http.StatusInternalServerError)
 		return
+	}
+	if registry {
+		w.Header().Set("Docker-Content-Digest", "sha256:"+entry.Blob.Digest.Value)
+		w.Header().Set("Content-Type", "application/octet-stream")
 	}
 	if entry.ContentType != "" {
 		w.Header().Set("Content-Type", entry.ContentType)
@@ -131,9 +230,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if entry.ETag != "" {
 		w.Header().Set("ETag", entry.ETag)
 	}
-	w.Header().Set("Cache-Control", "no-cache")
+	if result == "stale" {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	modified, _ := http.ParseTime(entry.LastModified)
-	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served}, r, path, modified, content)
+	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served, repo: repo.Metrics, saved: *cacheResult == "hit" || *cacheResult == "stale"}, r, path, modified, content)
+}
+
+func busy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "cache busy", http.StatusServiceUnavailable)
 }
 
 func parseRoute(r *http.Request) (string, string, bool) {
@@ -161,21 +270,43 @@ func parseRoute(r *http.Request) (string, string, bool) {
 	return name, path, true
 }
 
+type statusWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.ResponseWriter.WriteHeader(status)
+	if status >= 200 {
+		w.status = status
+		w.wroteHeader = true
+	}
+}
+
+func (w *statusWriter) Write(p []byte) (int, error) {
+	w.wroteHeader = true
+	return w.ResponseWriter.Write(p)
+}
+
 type countWriter struct {
 	http.ResponseWriter
 	count *atomic.Uint64
+	repo  *cache.RepositoryMetrics
+	saved bool
 }
 
 func (w countWriter) Write(p []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(p)
 	w.count.Add(uint64(n))
+	if w.repo != nil {
+		w.repo.Served.Add(uint64(n))
+		if w.saved {
+			w.repo.Saved.Add(uint64(n))
+		}
+	}
 	return n, err
-}
-
-func (h *Handler) metrics(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	s := &h.Engine.Stats
-	fmt.Fprintf(w, "bandar_http_requests_total %d\nbandar_http_duration_seconds_total %f\nbandar_served_bytes_total %d\nbandar_cache_hits_total %d\nbandar_cache_misses_total %d\nbandar_coalesced_total %d\nbandar_upstream_requests_total %d\nbandar_fetch_failures_total %d\nbandar_revalidations_total %d\nbandar_downloaded_bytes_total %d\nbandar_storage_bytes %d\n", h.Requests.Load(), float64(h.DurationNanos.Load())/1e9, h.Served.Load(), s.Hits.Load(), s.Misses.Load(), s.Coalesced.Load(), s.Upstream.Load(), s.Failures.Load(), s.Revalidations.Load(), s.Downloaded.Load(), h.Usage())
-	fmt.Fprintf(w, "bandar_active_downloads %d\nbandar_integrity_failures_total %d\nbandar_gc_runs_total %d\nbandar_gc_blobs_removed_total %d\n", h.Engine.ActiveDownloads(), s.IntegrityFailures.Load(), s.GarbageCollections.Load(), s.CollectedBlobs.Load())
-
 }

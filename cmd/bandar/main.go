@@ -12,13 +12,19 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 
 	"github.com/a1383n/bandar/internal/cache"
 	"github.com/a1383n/bandar/internal/config"
 	"github.com/a1383n/bandar/internal/gateway"
+	"github.com/a1383n/bandar/internal/protocols/alpine"
 	"github.com/a1383n/bandar/internal/protocols/apt"
+	"github.com/a1383n/bandar/internal/protocols/composer"
+	"github.com/a1383n/bandar/internal/protocols/npm"
+	"github.com/a1383n/bandar/internal/protocols/oci"
+	"github.com/a1383n/bandar/internal/protocols/registry"
 	"github.com/a1383n/bandar/internal/storage/filesystem"
 	"github.com/a1383n/bandar/internal/storage/sqlite"
 	"github.com/a1383n/bandar/internal/upstream"
@@ -145,7 +151,11 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 	engine := cache.New(blobs, metadata, cfg.Downloads, cfg.TransferTimeout)
 	engine.NegativeTTL = cfg.NegativeTTL
 	defer engine.Close()
+	handler := &gateway.Handler{Monitor: gateway.Monitor{Data: cfg.Data, Version: version, Capacity: cfg.MaxStorageBytes, Inventory: metadata.Inventory}, AdminToken: os.Getenv("BANDAR_ADMIN_TOKEN"), AccessLog: cfg.Logging.Access, Engine: engine, Repositories: repositories, Usage: blobs.Usage, MaxArtifactBytes: cfg.MaxArtifactBytes}
 	sweep := func(ctx context.Context) error {
+		start := time.Now()
+		before := blobs.Usage()
+		defer func() { handler.Monitor.GC.Observe(time.Since(start)) }()
 		cutoff := time.Now().Add(-cfg.Retention)
 		if blobs.Usage() >= cfg.MaxStorageBytes-cfg.MaxStorageBytes/10 {
 			cutoff = time.Now()
@@ -159,6 +169,7 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 			return errors.Join(err, accountingErr)
 		}
 		if err == nil {
+			handler.Monitor.GCBytes.Add(uint64(max(0, before-blobs.Usage())))
 			engine.Stats.GarbageCollections.Add(1)
 			engine.Stats.CollectedBlobs.Add(uint64(removed))
 			slog.Info("storage sweep", "orphan_blobs_removed", removed, "used_bytes", blobs.Usage())
@@ -168,12 +179,21 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 	if err = sweep(ctx); err != nil {
 		return err
 	}
-	server := &http.Server{Addr: cfg.Listen, Handler: &gateway.Handler{Engine: engine, Repositories: repositories, Usage: blobs.Usage, MaxArtifactBytes: cfg.MaxArtifactBytes}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
+	// Compiling the embedded SQLite runtime leaves a large temporary heap.
+	// Return it once before accepting traffic, outside the request path.
+	debug.FreeOSMemory()
+	server := &http.Server{Addr: cfg.Listen, Handler: handler, ConnState: handler.Monitor.ConnState, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
 	}
 	gcCtx, cancelGC := context.WithCancel(ctx)
+	inventoryDone := make(chan struct{})
+	go func() { defer close(inventoryDone); handler.Monitor.Watch(gcCtx) }()
+	defer func() { cancelGC(); <-inventoryDone }()
+	warmDone := make(chan struct{})
+	go func() { defer close(warmDone); prefetch(gcCtx, cfg, repositories, engine.Refresh) }()
+	defer func() { cancelGC(); <-warmDone }()
 	gcDone := make(chan struct{})
 	defer func() { cancelGC(); <-gcDone }()
 	go func() {
@@ -223,6 +243,9 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 			return nil, errors.New("invalid outbound proxy URL")
 		}
 	}
+	if token := os.Getenv("BANDAR_ADMIN_TOKEN"); token != "" && len(token) < 32 {
+		return nil, errors.New("BANDAR_ADMIN_TOKEN requires at least 32 bytes")
+	}
 	repositories := make(map[string]cache.Repository, len(cfg.Repositories))
 	for _, repo := range cfg.Repositories {
 		origin, err := url.Parse(repo.Upstream)
@@ -230,16 +253,78 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 			return nil, err
 		}
 		client := upstream.ClientWithProxy(repo.AllowPrivate, min(cfg.Downloads, 4), proxy, cfg.Proxy.ExcludeDomains)
-		protocol := apt.Adapter{MetadataTTL: repo.MetadataTTL, RequireValidUntil: repo.RequireValidUntil}
+		aptPolicy := apt.Adapter{MetadataTTL: repo.MetadataTTL, RequireValidUntil: repo.RequireValidUntil}
 		var trust string
 		if repo.Keyring != "" {
-			trust, err = protocol.Keyring(repo.Keyring)
+			trust, err = aptPolicy.Keyring(repo.Keyring)
 			if err != nil {
 				return nil, fmt.Errorf("repository %s: %w", repo.Name, err)
 			}
 		}
 		identity := fmt.Sprintf("%s %s keyring=%s expiry=%t private=%t ttl=%s", repo.Name, origin.String(), trust, repo.RequireValidUntil, repo.AllowPrivate, repo.MetadataTTL)
-		repositories[repo.Name] = cache.Repository{Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
+		metrics := new(cache.RepositoryMetrics)
+		var protocol cache.Protocol = aptPolicy
+		if repo.Type == "alpine" {
+			protocol = alpine.Adapter{MetadataTTL: repo.MetadataTTL}
+			client.Transport = alpine.Transport{RoundTripper: client.Transport}
+			identity = "alpine-v1 " + identity
+		}
+		if repo.Type == "npm" || repo.Type == "composer" {
+			var format registry.Format = npm.Format{}
+			client.Transport = registry.PublicTransport{RoundTripper: client.Transport}
+			if repo.Type == "composer" {
+				format = composer.Format{}
+				client.CheckRedirect = composer.Redirect
+			}
+			protocol = registry.Adapter{Format: format, Origin: origin, TTL: repo.MetadataTTL}
+			identity = repo.Type + "-v1 " + identity
+		}
+		if repo.Type == "docker" {
+			protocol = oci.Adapter{MetadataTTL: repo.MetadataTTL}
+			client = oci.ClientWithObserver(client, metrics.Token)
+			identity = "docker-v2 " + identity
+		}
+		for _, path := range repo.Prefetch {
+			if !gateway.ValidTarget(protocol, path) {
+				return nil, fmt.Errorf("invalid prefetch target for %s", repo.Name)
+			}
+		}
+		repositories[repo.Name] = cache.Repository{PublicURL: repo.PublicURL, Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
 	}
 	return repositories, nil
+}
+
+// A single background worker shares foreground download and lifecycle limits.
+func prefetch(ctx context.Context, cfg config.Config, repos map[string]cache.Repository, refresh func(context.Context, cache.Repository, string) error) {
+	next := map[string]time.Time{}
+	for {
+		var earliest time.Time
+		for _, r := range cfg.Repositories {
+			if len(r.Prefetch) == 0 {
+				continue
+			}
+			if !time.Now().Before(next[r.Name]) {
+				for _, path := range r.Prefetch {
+					if ctx.Err() != nil {
+						return
+					}
+					if err := refresh(ctx, repos[r.Name], path); err != nil && ctx.Err() == nil {
+						slog.Warn("prefetch failed", "repository", r.Name)
+					}
+				}
+				next[r.Name] = time.Now().Add(r.RefreshInterval)
+			}
+			if earliest.IsZero() || next[r.Name].Before(earliest) {
+				earliest = next[r.Name]
+			}
+		}
+		if earliest.IsZero() {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Until(earliest)):
+		}
+	}
 }

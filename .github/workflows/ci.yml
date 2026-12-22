@@ -13,12 +13,24 @@ jobs:
       - run: make check build
       - run: sudo apt-get update && sudo apt-get install -y gpgv
       - run: make e2e
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+      - name: Check isolated pilot configuration and signed Alpine upgrades
+        run: |
+          bin/bandar config validate -config configs/pilot.yaml
+          docker compose -f compose.pilot.yaml config --quiet
+          docker build -t bandar-alpine-fixture - <<'EOF'
+          FROM alpine:3.23
+          RUN apk add --no-cache openssl python3
+          EOF
+          docker run --rm --network none -v "$PWD:/src:ro" \
+            -e BANDAR_TEST_BINARY=/src/bin/bandar bandar-alpine-fixture sh /src/tests/e2e/alpine-v3.sh
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
   image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
       - run: docker compose up --build --wait --wait-timeout 60
+        env:
+          BANDAR_IMAGE: bandar:local
       - run: curl --fail --silent --show-error http://127.0.0.1:8088/readyz
       - if: always()
         run: docker compose logs --no-color
@@ -63,3 +75,31 @@ jobs:
           fi
           printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           node .github/release/run.mjs
+  publish-dev:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [verify, image]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: bandar-dev-image
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+      - name: Build and publish the dev image
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:dev"
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "$image" .
+          if [ "$(git ls-remote origin refs/heads/dev | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "Skipping publication for a superseded dev revision."
+            exit 0
+          fi
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"

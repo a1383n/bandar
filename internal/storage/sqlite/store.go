@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/a1383n/bandar/internal/core"
+	"github.com/a1383n/bandar/internal/telemetry"
 	_ "github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/embed"
 )
@@ -109,4 +110,38 @@ func (s *Store) Referenced(ctx context.Context, digest string) (bool, error) {
 func (s *Store) PruneExpired(ctx context.Context, cutoff time.Time) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM cache_entries WHERE julianday(json_extract(entry,'$.ExpireAt')) <= julianday(?)`, cutoff.UTC().Format(time.RFC3339Nano))
 	return err
+}
+
+// Delete removes only the requested mapping. GC owns unreferenced blobs.
+func (s *Store) Delete(ctx context.Context, k core.CacheKey) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM cache_entries WHERE repository=? AND path=? AND query=? AND variant=?", k.Repository, k.Path, k.Query, k.Variant)
+	return err
+}
+
+// Inventory aggregates persisted positive mappings, including retained stale rows.
+func (s *Store) Inventory(ctx context.Context) (telemetry.Snapshot, error) {
+	snap := telemetry.Snapshot{Repos: map[string]telemetry.Inventory{}}
+	rows, err := s.db.QueryContext(ctx, `WITH files AS (
+ SELECT repository,json_extract(entry,'$.Blob.Digest.Value') digest,json_extract(entry,'$.Blob.Size') size
+ FROM cache_entries WHERE json_extract(entry,'$.Status')=200)
+ SELECT repository,count(*),sum(size) FROM files GROUP BY repository
+ UNION ALL SELECT '',count(*),coalesce(sum(total-size),0) FROM
+ (SELECT digest,max(size) size,sum(size) total FROM files GROUP BY digest)`)
+	if err != nil {
+		return snap, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		var v telemetry.Inventory
+		if err := rows.Scan(&name, &v.Count, &v.Bytes); err != nil {
+			return snap, err
+		}
+		if name == "" {
+			snap.Blobs, snap.Saved = v.Count, v.Bytes
+		} else {
+			snap.Repos[name] = v
+		}
+	}
+	return snap, rows.Err()
 }

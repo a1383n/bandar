@@ -91,6 +91,12 @@ func listenAddress(t *testing.T, stderr io.Reader) string {
 
 func startBandar(t *testing.T, dir, repositories string) string {
 	t.Helper()
+	addr, _ := launchBandar(t, dir, repositories)
+	return addr
+}
+
+func launchBandar(t *testing.T, dir, repositories string) (string, *exec.Cmd) {
+	t.Helper()
 	bin := filepath.Join(dir, "bandar")
 	build := exec.Command("go", "build", "-o", bin, "../../cmd/bandar")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -100,7 +106,7 @@ func startBandar(t *testing.T, dir, repositories string) string {
 	body := fmt.Sprintf("listen: 127.0.0.1:0\ndata: %q\nrepositories:\n%s", filepath.Join(dir, "data"), repositories)
 	write(t, config, body)
 	command := exec.Command(bin, "serve", "-config", config)
-	command.Env = append(os.Environ(), "BANDAR_LISTEN=127.0.0.1:0", "BANDAR_DATA="+filepath.Join(dir, "data"))
+	command.Env = append(os.Environ(), "BANDAR_PROXY_URL=", "BANDAR_LOG_FORMAT=json", "BANDAR_LOG_LEVEL=info", "BANDAR_LISTEN=127.0.0.1:0", "BANDAR_DATA="+filepath.Join(dir, "data"))
 	stderr, err := command.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -109,12 +115,15 @@ func startBandar(t *testing.T, dir, repositories string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if command.ProcessState != nil {
+			return
+		}
 		command.Process.Signal(os.Interrupt)
 		if err := command.Wait(); err != nil {
 			t.Error(err)
 		}
 	})
-	return listenAddress(t, stderr)
+	return listenAddress(t, stderr), command
 }
 
 func aptClient(t *testing.T, dir, sourceLines string) func(...string) {

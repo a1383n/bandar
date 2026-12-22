@@ -66,3 +66,26 @@ func TestExpiryAndByHash(t *testing.T) {
 		}
 	}
 }
+
+func TestZeroExpiryIsNotMissing(t *testing.T) {
+	if _, err := (Adapter{}).expiry([]byte("Valid-Until: Mon, 01 Jan 0001 00:00:00 +0000\n")); err == nil {
+		t.Fatal("zero date confused with missing expiry")
+	}
+}
+
+func TestIndexCommitmentOrder(t *testing.T) {
+	const path = "main/binary-amd64/Packages.gz"
+	short := "SHA256:\n " + strings.Repeat("a", 64) + " 10 " + path + "\n"
+	long := "SHA512:\n " + strings.Repeat("b", 128) + " 10 " + path + "\n"
+	for _, body := range []string{short + long, long + short} {
+		got, err := indexCommitment([]byte(body), path, time.Time{})
+		if err != nil || got.Digest.Algorithm != "sha512" || got.Size != 10 {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+		for _, bad := range []string{body + short, body + long, strings.Replace(body, " 10 ", " 11 ", 1), strings.Replace(body, "aaaa", "zzzz", 1)} {
+			if _, err := indexCommitment([]byte(bad), path, time.Time{}); err == nil {
+				t.Errorf("accepted inconsistent index records %q", bad)
+			}
+		}
+	}
+}

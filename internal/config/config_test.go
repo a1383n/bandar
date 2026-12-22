@@ -12,11 +12,35 @@ func TestLoad(t *testing.T) {
 	base := "repositories:\n  - name: test\n    type: apt\n    upstream: https://example.invalid/debian\n    metadata_ttl: 2m\n"
 	t.Setenv("BANDAR_LISTEN", "127.0.0.1:8081")
 	t.Setenv("BANDAR_DATA", "cache")
+	alpine := strings.Replace(base, "type: apt", "type: alpine", 1)
+	docker := "  - name: hub\n    type: docker\n    upstream: https://registry-1.docker.io\n"
 	for _, tc := range []struct {
 		name, body string
 		valid      bool
 	}{
 		{"valid", base, true},
+		{"alpine", alpine, true},
+		{"alpine host", alpine + "    host: example.org\n", false},
+		{"alpine public URL", alpine + "    public_url: https://example.org\n", false},
+		{"alpine keyring", alpine + "    keyring: keys\n", false},
+		{"alpine expiry", alpine + "    require_valid_until: true\n", false},
+		{"alpine stale", alpine + "    stale_if_error: 1h\n", false},
+		{"alpine public HTTP", strings.Replace(alpine, "https:", "http:", 1), false},
+		{"npm", strings.Replace(base, "type: apt", "type: npm", 1) + "    public_url: https://example.org/npm/\n", true},
+		{"composer", strings.Replace(base, "type: apt", "type: composer", 1) + "    host: composer.example.org\n", true},
+		{"bad public url", strings.Replace(base, "type: apt", "type: npm", 1) + "    public_url: https://user@example.org/\n", false},
+		{"host collision", strings.Replace(base, "type: apt", "type: composer", 1) + "    host: shared.example.org\n" + docker + "    host: shared.example.org\n", false},
+		{"apt public url", base + "    public_url: https://example.org/\n", false},
+		{"port overflow", strings.Replace(base, ".invalid/", ".invalid:65536/", 1), false},
+		{"port zero", strings.Replace(base, ".invalid/", ".invalid:0/", 1), false},
+		{"mixed", base + docker, true},
+		{"multiple hosts", base + docker + "    host: one.example\n" + strings.Replace(docker, "name: hub", "name: second", 1) + "    host: two.example\n", true},
+		{"duplicate hosts", base + docker + "    host: one.example\n" + strings.Replace(docker, "name: hub", "name: second", 1) + "    host: ONE.example\n", false},
+		{"stale bound", base + "    stale_if_error: 25h\n", false},
+		{"prefetch missing interval", base + "    prefetch: [pool/a]\n", false},
+		{"duplicate registry", base + docker + strings.Replace(docker, "name: hub", "name: second", 1), false},
+		{"docker keyring", base + docker + "    keyring: file\n", false},
+		{"docker prefix", base + strings.Replace(docker, ".io", ".io/path", 1), false},
 		{"unknown", base + "surprise: true\n", false},
 		{"documents", base + "---\ndata: cache\n", false},
 		{"duplicate", base + "  - name: test\n    type: apt\n    upstream: https://example.invalid\n", false},

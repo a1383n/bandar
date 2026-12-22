@@ -1,11 +1,14 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -266,7 +269,7 @@ func TestNotModifiedCannotExtendSignedExpiry(t *testing.T) {
 	}
 	engine := cache.New(blobs, metadata, 1, time.Second)
 	defer engine.Close()
-	if _, err = engine.Resolve(ctx, repo, key.Path); err == nil {
+	if _, _, err = engine.Resolve(ctx, repo, key.Path); err == nil {
 		t.Fatal("served expired Release after 304")
 	}
 	actual, err := metadata.Get(ctx, key)
@@ -293,5 +296,54 @@ func TestBypassDoesNotPopulateCache(t *testing.T) {
 	}
 	if calls.Load() != 2 || h.Usage() != 0 {
 		t.Fatal("bypass populated cache")
+	}
+}
+
+func TestHTTPAccessLog(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "artifact")
+	}))
+	defer origin.Close()
+	h, cleanup := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer cleanup()
+	send := func(path string) {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer sensitive-token")
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	send("/repositories/test/pool/sensitive-path.deb")
+	if logs.Len() != 0 {
+		t.Fatalf("access log enabled by default: %s", &logs)
+	}
+	h.AccessLog = true
+	for _, path := range []string{"/healthz", "/readyz", "/metrics", "/repositories/test/pool/sensitive-path.deb", "/repositories/test/pool/new.deb", "/repositories/test/pool/new.deb?secret-query=yes"} {
+		send(path)
+	}
+	raw := logs.String()
+	for _, secret := range []string{"sensitive-token", "sensitive-path", "secret-query"} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("access log contains %q", secret)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected three access records, got %s", raw)
+	}
+	for i, want := range []struct {
+		status int
+		result string
+	}{{200, "hit"}, {200, "miss"}, {400, "none"}} {
+		var record struct {
+			Status   int      `json:"status"`
+			Duration *float64 `json:"duration_ms"`
+			Result   string   `json:"cache_result"`
+		}
+		if err := json.Unmarshal([]byte(lines[i]), &record); err != nil || record.Duration == nil || *record.Duration < 0 || record.Status != want.status || record.Result != want.result {
+			t.Fatalf("unexpected access record %s: %v", lines[i], err)
+		}
 	}
 }

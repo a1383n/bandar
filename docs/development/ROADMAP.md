@@ -29,7 +29,12 @@ for implemented behavior.
 
 ## Later work
 
-Evaluate OCI/Docker, npm, PyPI, Composer, Maven, Go Modules, NuGet, and RPM
+Extend [Alpine](../alpine.md) verification to native ARM64 and additional
+mirror configurations. Keep client signature verification enabled.
+
+Validate the [Docker proxy preview](plans/docker-proxy.md) against Docker Hub.
+Expand [npm and Composer preview](../registries.md) coverage with real project
+lockfile migrations and large dependency trees. Evaluate PyPI, Maven, Go Modules, NuGet, and RPM
 independently after APT validation. Each adapter needs its own consistency and
 trust assessment.
 

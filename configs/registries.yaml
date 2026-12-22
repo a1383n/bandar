@@ -1,0 +1,15 @@
+# Standalone public package proxies. For TLS termination set public_url
+# to each externally reachable HTTPS repository root (see docs/registries.md).
+listen: "127.0.0.1:8080"
+data: "./data"
+logging:
+  access: true
+repositories:
+  - name: npm
+    type: npm
+    upstream: https://registry.npmjs.org
+    metadata_ttl: 5m
+  - name: composer
+    type: composer
+    upstream: https://repo.packagist.org
+    metadata_ttl: 5m

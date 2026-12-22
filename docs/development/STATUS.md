@@ -1,5 +1,76 @@
 # Project status
 
+## Local beta 2 candidate
+
+The [pilot guide](PILOT.md) covers isolated deployment and rollback.
+[Local checks](plans/beta-2-pilot.md) include online vulnerability scans,
+seven upstream probes and a beta.1 upgrade rehearsal. Publication and
+long-running field validation remain pending.
+
+## Alpine preview
+
+The [implementation plan](plans/alpine.md), [trust boundary](../adr/0007-alpine.md)
+and [operator guide](../alpine.md) cover the optional path-based apk proxy.
+On Linux x86_64, Alpine 3.22 and 3.23 used the official main and community
+APKINDEX.tar.gz files and installed jq in two clean client roots. A separate
+network-isolated apk-tools 3 fixture exercised signed Packages.adb, a shared
+package download, a version upgrade, client rejection of corrupt bytes and
+recovery after targeted invalidation. The aarch64 path has synthetic coverage
+only. Server-side signature verification is outside the Alpine adapter.
+
+In a five-iteration linux/amd64 benchmark with a local origin and a discard
+writer, 64 KiB and 4 MiB package fills allocated about 121 KB per operation.
+Warm hits allocated about 42 KB per operation for both sizes. These are Go
+allocations, not peak resident memory or network throughput.
+
+## npm and Composer preview
+
+The [implementation plan](plans/npm-composer.md), [link decision](../adr/0006-registry-links.md)
+and [operator guide](../registries.md) cover the public registry adapters.
+Opt-in fixture installs and lockfile replays passed with npm 12.0.2, Yarn
+Classic 1.22.22, pnpm 12.4.2, Bun 1.5.0 and Composer 2.10.1. The fixture
+also exercised npm view/search/update and Composer show/search/update.
+Linux amd64 live requests through Bandar returned miss then hit for
+is-number 7.0.0 and psr/log archives. Both search APIs and scoped npm
+metadata for @types/lodash returned HTTP 200.
+
+Integration checks cover concurrent downloads, wrong SHA-512, path and host
+rendering, stale digest fallback, and refusal of stale metadata. The fixture
+uses synthetic packages. Full project migrations, isolated network enforcement,
+long-running load and memory profiling remain open. No release was published.
+
+The [contribution guide](../../CONTRIBUTING.md), [support guide](../../SUPPORT.md)
+and [security policy](../../SECURITY.md) cover public participation.
+GitHub issue forms, a pull request template and weekly Dependabot checks
+are configured in the repository. Private reporting requires a separate
+GitHub setting. See the [maintainer checklist](MAINTAINERS.md).
+
+See [unreleased beta notes](BETA.md) and [short compatibility checks](plans/beta-check.md).
+
+APT now checks both SHA256 and SHA512 records for duplicate entries, malformed
+digests and inconsistent sizes before selecting the strongest index digest.
+See the [local rehearsal and remaining checks](plans/beta-check.md#final-local-rehearsal).
+
+GET / serves an embedded status page with the running version. Automated probes continue to use /healthz and /readyz.
+## Monitoring
+
+The [monitoring guide](../../monitoring/README.md) covers 51 Prometheus families
+and a Grafana dashboard. See [checks](plans/metrics.md).
+
+## Reliability review
+
+[Findings and measurements](plans/reliability-review.md) cover cache repair,
+loopback Compose defaults, bounded burst handling and failure recovery.
+Use `make stress` for local bursts. The current process measured about 31 MiB
+idle after startup. The older measurements below predate this change.
+
+## Docker proxy preview
+
+Optional Docker origins serve read-only pulls alongside APT. See the
+[operator guide](PROXY_PREVIEW.md) and [development checks](plans/proxy-preview.md).
+[Verification and limits](plans/docker-proxy.md) include a local Docker
+Engine pull. Live Docker Hub compatibility remains unverified.
+
 ## Development preview
 
 The CLI serves configured APT repositories. Unit and integration tests verify
@@ -13,6 +84,10 @@ Optional HTTP, HTTPS and SOCKS5 outbound proxy routing is configurable through
 YAML or environment variables. Domain exclusions retain direct dialing.
 Logs default to JSON at info level. YAML and environment settings can select
 text output and debug, info, warn, or error verbosity.
+
+Optional HTTP access logs are available through `logging.access`. They record
+status, elapsed time, and the cache lookup result at info level. Health and
+metrics endpoints are excluded.
 
 ## Release automation
 
@@ -28,16 +103,16 @@ fix, documentation-only changes, and the version embedded in the amd64 image.
   or client session snapshot across mutable paths. The live smoke checks passed;
   an actual mirror rollover still needs observation.
 - Unclassified resources use a size-limited bypass and require a known upstream length.
-  Authenticated origins and background revalidation are
-  outside the supported configuration.
+  Private origins requiring credentials are unsupported. Background refresh
+  is opt-in for explicitly configured cache paths.
 - Sweeps require quiescence. Sustained activity can defer GC. The capacity
   limit covers blobs and staged writes. SQLite files and verifier scratch
-  files are outside that accounting. Crash and disk-full fault injection,
-  schema upgrade from v1, and busy-service GC need broader tests.
+  files are outside that accounting. Process interruption, staging ENOSPC and v1 migration have regression
+  tests. Device-level failures and busy-service GC still need broader tests.
 - The multi-platform image workflow is unverified here. The public Go
   vulnerability database endpoint returned HTTP 403 in this environment.
 
-## Latest verification
+## Earlier APT verification
 
 Formatting, vet, unit and integration tests, and race detection passed. The
 integration suite exercised 52.2% of statements across internal packages under
@@ -50,7 +125,7 @@ and gpgv, and Docker reported a size of 32.9 MB.
 ## Security update
 
 Go 1.26.12 addresses the standard-library advisories reported for Go 1.26.8.
-The module minimum, CI toolchain selection and pinned Docker builder use
+The module minimum, CI toolchain selection and Docker builder use
 Go 1.26.12. The remaining module-level Windows advisory GO-2026-5024 was
 addressed by updating golang.org/x/sys to v0.44.0.
 
@@ -58,6 +133,14 @@ Vet, race tests and the local APT end-to-end tests passed on the updated
 versions. The govulncheck source scan found no vulnerabilities using a local
 index of 4,999 OSV entries from the Go advisory repository at `f764e30`.
 The CI scan still uses the public advisory endpoint.
+
+The Dockerfile selects its base images by the `golang:1.26.12-alpine` and
+`alpine:3.23` version tags, uses their CA trust stores, and reuses the Go
+compilation cache across builds. Compose configuration validation passed.
+Image build verification was blocked by local Docker access permissions.
+
+Compose defaults to the published `ghcr.io/a1383n/bandar:dev` image. The CI
+smoke test sets `BANDAR_IMAGE=bandar:local` to exercise a build from source.
 
 ## Live APT verification
 

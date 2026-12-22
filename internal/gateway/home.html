@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bandar · Service status</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
+      font: 16px/1.5 system-ui, sans-serif; color: #eff7ff; background: #081421 }
+    main { width: min(100%, 460px); padding: clamp(24px, 6vw, 40px);
+      background: #102335; border: 1px solid #254158; border-radius: 20px }
+    header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+    svg { color: #66dfcd }
+    span { display: flex; align-items: center; gap: 9px; color: #78e9b9; font-size: 14px }
+    span::before { content: ""; width: 8px; height: 8px; border-radius: 50%;
+      background: currentColor; box-shadow: 0 0 0 4px #78e9b918 }
+    h1 { margin: 30px 0 4px; font-size: 40px; letter-spacing: -.04em }
+    p { margin: 0; color: #b6ccde }
+    footer { margin-top: 30px; padding-top: 20px; border-top: 1px solid #294358;
+      font-size: 14px; color: #a4bdd2 }
+    code { color: #eff7ff; overflow-wrap: anywhere }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="22" cy="8" r="4"/>
+        <path d="M22 12v27M14 18h16M5 25q2 12 17 14 15-2 17-14M4 31l1-6 6 3M33 28l6-3 1 6"/>
+      </svg>
+      <span>Online</span>
+    </header>
+    <h1>Bandar</h1>
+    <p>Repository proxy and cache for APT packages and Docker images.</p>
+    <footer>Version <code>{{.}}</code></footer>
+  </main>
+</body>
+</html>

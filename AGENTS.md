@@ -85,6 +85,8 @@ Before completion:
 
 ## Git and safety
 
+- Use `dev` as the default working branch unless the user directs otherwise.
+
 - Preserve unrelated changes. Obtain permission for destructive Git operations.
 - Commit, push, tag, or publish only with authorization. A push to `master`
   can automatically create a GitHub pre-release and publish an image after CI.

@@ -1,0 +1,27 @@
+# Getting help with Bandar
+
+For a suspected vulnerability, follow the [private reporting instructions](SECURITY.md).
+For conduct concerns, see the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Find the right guide
+
+| Question | Start here |
+| --- | --- |
+| Is the proxy working? | [Fetch Debian metadata twice](README.md#quick-start) and compare the access logs. |
+| Which APT URL should I change? | [Client configuration](README.md#configure-apt-clients) and [sample repositories](configs/bandar.yaml) |
+| Can I use multiple registries? | [Docker preview and routing](docs/development/PROXY_PREVIEW.md) |
+| Why is the cache full? | [Storage limits](README.md#cache-and-trust) and [monitoring](monitoring/README.md) |
+| Is a feature available yet? | [Project status](docs/development/STATUS.md) and [roadmap](docs/development/ROADMAP.md) |
+
+## Ask the community
+
+[Search existing issues](https://github.com/a1383n/bandar/issues?q=is%3Aissue)
+including closed reports. If nothing matches, [open an issue](https://github.com/a1383n/bandar/issues/new/choose).
+For a usage question, select a blank issue and describe your goal, what
+you tried and where you got stuck.
+
+Include the running version from `/`, the installation method, client version
+and a short, sanitized example. Replace private hostnames with `example.org`
+consistently so routing remains understandable. Remove proxy credentials,
+tokens, signed URLs and personal data. Avoid uploading full configuration
+dumps, environment variables or cache databases.

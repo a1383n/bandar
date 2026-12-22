@@ -27,6 +27,7 @@ type Integrity struct {
 }
 
 type CacheEntry struct {
+	AllowStale      bool `json:",omitempty"`
 	Generation      string
 	ExpectedDigest  Digest
 	Key             CacheKey

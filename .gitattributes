@@ -1,0 +1,25 @@
+# Use LF for source, documentation, and configuration.
+* text=auto eol=lf
+
+# Binary packages, signatures, keyrings, and compressed indexes.
+*.deb binary !eol
+*.gpg binary !eol
+*.gz binary !eol
+
+# Preserve the exact bytes covered by signatures and Release checksums.
+tests/fixtures/apt/**/InRelease -text !eol
+tests/fixtures/apt/**/*.InRelease -text !eol
+tests/fixtures/apt/**/Release -text !eol
+tests/fixtures/apt/**/Packages -text !eol whitespace=-blank-at-eof
+
+# Source archives ship the application and deployment files.
+.gitattributes export-ignore
+.gitignore export-ignore
+/.agents export-ignore
+/.github export-ignore
+/AGENTS.md export-ignore
+/.editorconfig export-ignore
+/release.config.mjs export-ignore
+/docs/development/plans export-ignore
+/tests export-ignore
+*_test.go export-ignore

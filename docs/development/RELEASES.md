@@ -34,3 +34,20 @@ commit, release tag and package. Repository rules must permit those bot writes.
 If publication fails after a tag is created, use the failed run's logs and
 recover the missing artifact from that exact tag. Keep the same version and
 avoid moving the published tag.
+
+## Development image
+
+A push to `dev` runs the same Go, APT and vulnerability checks and Compose
+smoke test as `master`. Once the jobs pass, the workflow replaces
+`ghcr.io/a1383n/bandar:dev` with the checked Linux amd64 build. Failed checks
+leave the previous image available. The image's OCI revision label identifies
+the source commit. Publishing from this branch only updates the image tag.
+
+Pull a fresh copy before testing, since the tag moves:
+
+```sh
+docker pull ghcr.io/a1383n/bandar:dev
+```
+
+To use it with Compose, substitute this image for the versioned image in the
+override above and run the same pull and startup commands.
