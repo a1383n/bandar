@@ -86,7 +86,17 @@ Before completion:
 ## Git and safety
 
 - Preserve unrelated changes. Obtain permission for destructive Git operations.
-- Commit, push, tag, or publish only with authorization.
+- Commit, push, tag, or publish only with authorization. A push to `master`
+  can automatically create a GitHub pre-release and publish an image after CI.
+- Write Conventional Commit subjects as `type(scope): summary`, with an
+  optional scope. Use `feat:` for features, `fix:` for fixes and security
+  patches, and `perf:` for measured performance changes. These can publish a beta.
+- Use `docs:`, `test:`, `ci:`, or `chore:` for changes confined to those
+  areas. Choose the type by the actual change and review the squash commit
+  subject when merging. Use a `BREAKING CHANGE:` footer with migration
+  instructions for incompatible changes.
+- Read [the release skill](.agents/skills/bandar-release/SKILL.md) before
+  changing release automation, cutting a version, or recovering a publication.
 - Keep credentials out of tracked files and redact secrets from reports and logs.
 - Keep security settings enabled in tests. Treat external metadata and repository
   content as untrusted input.
@@ -105,7 +115,7 @@ only when its specific workflow is needed. Load linked references on demand.
 | Design an OCI adapter or change an architectural boundary | `$bandar-architecture` |
 | Fix a SQLite GC race or change storage lifecycle | `$bandar-storage` |
 | Design verification, diagnose tests, or assess coverage | `$bandar-testing` |
-| Prepare a release candidate or distribution artifacts | `$bandar-release` |
+| Change release automation, prepare a release, or recover publication | `$bandar-release` |
 | Review a PR, commit, or proposed change | `$bandar-review` |
 | Edit documentation only | Read the affected documents and check their claims and links. Use a skill if the underlying work calls for it. |
 
