@@ -19,9 +19,10 @@ type credential struct {
 	until time.Time
 }
 type transport struct {
-	base   http.RoundTripper
-	mu     sync.Mutex
-	tokens map[string]credential
+	observe func(bool)
+	base    http.RoundTripper
+	mu      sync.Mutex
+	tokens  map[string]credential
 }
 
 func (t *transport) CloseIdleConnections() {
@@ -32,8 +33,11 @@ func (t *transport) CloseIdleConnections() {
 
 // Client retains the configured dial and proxy policy for all destinations.
 func Client(base *http.Client) *http.Client {
+	return ClientWithObserver(base, nil)
+}
+func ClientWithObserver(base *http.Client, observe func(bool)) *http.Client {
 	c := *base
-	c.Transport = &transport{base: base.Transport, tokens: make(map[string]credential)}
+	c.Transport = &transport{observe: observe, base: base.Transport, tokens: make(map[string]credential)}
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		req.Header.Del("Referer")
 		first := via[0].URL
@@ -117,7 +121,11 @@ func (t *transport) fetch(req *http.Request, m []string) (*http.Response, error)
 	t.mu.Lock()
 	cached := t.tokens[key]
 	t.mu.Unlock()
-	if time.Now().Before(cached.until) {
+	hit := time.Now().Before(cached.until)
+	if t.observe != nil {
+		t.observe(hit)
+	}
+	if hit {
 		req.Header.Set("Authorization", "Bearer "+cached.token)
 	}
 	res, err := t.base.RoundTrip(req)

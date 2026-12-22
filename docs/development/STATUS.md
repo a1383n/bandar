@@ -1,5 +1,12 @@
 # Project status
 
+
+GET / serves an embedded status page with the running version. Automated probes continue to use /healthz and /readyz.
+## Monitoring
+
+The [monitoring guide](../../monitoring/README.md) covers 51 Prometheus families
+and a Grafana dashboard. See [checks](plans/metrics.md).
+
 ## Reliability review
 
 [Findings and measurements](plans/reliability-review.md) cover cache repair,

@@ -12,9 +12,49 @@ import (
 	"time"
 
 	"github.com/a1383n/bandar/internal/core"
+	"github.com/a1383n/bandar/internal/telemetry"
 )
 
-type RepositoryMetrics struct{ Hits, Misses, Stale, Failures atomic.Uint64 }
+type RepositoryMetrics struct {
+	Hits, Misses, Stale, Failures   atomic.Uint64
+	Negative, Bypass, Invalidations atomic.Uint64
+	Downloaded, Served, Saved       atomic.Uint64
+	Retries, Limited, Timeouts      atomic.Uint64
+	TokenHits, TokenMisses          atomic.Uint64
+	Up, LastSuccess                 atomic.Int64
+	Latency                         telemetry.Histogram
+}
+
+func (m *RepositoryMetrics) Token(hit bool) {
+	if hit {
+		m.TokenHits.Add(1)
+	} else {
+		m.TokenMisses.Add(1)
+	}
+}
+
+func (m *RepositoryMetrics) ObserveResponse(res *http.Response, err error, elapsed time.Duration) {
+	m.Latency.Observe(elapsed)
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		m.Timeouts.Add(1)
+	}
+	if err != nil {
+		m.Up.Store(-1)
+		return
+	}
+	if res.StatusCode == 429 {
+		m.Limited.Add(1)
+	}
+	if res.StatusCode >= 500 || res.StatusCode == 429 || res.StatusCode == 401 || res.StatusCode == 403 {
+		m.Up.Store(-1)
+	} else {
+		m.Up.Store(1)
+	}
+	if res.StatusCode >= 200 && res.StatusCode < 400 {
+		m.LastSuccess.Store(time.Now().Unix())
+	}
+}
 
 func (m *RepositoryMetrics) record(result string, err error) {
 	switch result {
@@ -47,6 +87,9 @@ func (e *Engine) Invalidate(ctx context.Context, repo Repository, path string) e
 	var err error
 	if !e.Maintain(func() { err = e.metadata.Delete(ctx, core.CacheKey{Repository: repo.Identity, Path: path}) }) {
 		return ErrBusy
+	}
+	if err == nil && repo.Metrics != nil {
+		repo.Metrics.Invalidations.Add(1)
 	}
 	return err
 }

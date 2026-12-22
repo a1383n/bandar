@@ -8,6 +8,8 @@ It uses Go's HTTP stack, a local SHA-256 blob store, and a SQLite WAL index.
 The command wires APT and optional Docker proxy adapters into protocol-independent cache
 orchestration. See the [architecture overview](docs/architecture/overview.md).
 
+Open `/` to see the service name, purpose and running binary version. Online means the HTTP server responded. It does not check upstream availability.
+
 ## Quick start with Docker
 
 Install Docker Engine or Docker Desktop with Compose, then run from the
@@ -266,6 +268,7 @@ make benchmark
 The opt-in end-to-end test uses `apt-get`, `gpgv`, and a local signed fixture.
 The default test suite uses local fixtures. See [live APT verification](docs/development/LIVE_APT.md) for the opt-in Ubuntu and Debian check. See the [roadmap](docs/development/ROADMAP.md)
 for release criteria and future protocol work. Metrics are exposed at
-`/metrics` with aggregate counters and a blob/staging usage gauge.
+`/metrics` with HTTP, cache, repository, upstream, storage and process metrics.
+See [Grafana dashboard and Prometheus setup](monitoring/README.md).
 
 Licensed under [Apache-2.0](LICENSE).

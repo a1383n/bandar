@@ -201,3 +201,29 @@ func TestForwardedAdminRequestDenied(t *testing.T) {
 		}
 	}
 }
+
+func TestRepositoryTrafficMetrics(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/pool/missing" {
+			w.WriteHeader(404)
+			return
+		}
+		fmt.Fprint(w, "abcdef")
+	}))
+	defer origin.Close()
+	h, done := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer done()
+	repo := h.Repositories["test"]
+	repo.Metrics = new(cache.RepositoryMetrics)
+	h.Repositories["test"] = repo
+	request(h, "GET", "pool/file", nil)
+	request(h, "GET", "pool/file", map[string]string{"Range": "bytes=1-2"})
+	request(h, "HEAD", "pool/file", nil)
+	for range 2 {
+		request(h, "GET", "pool/missing", nil)
+	}
+	m := repo.Metrics
+	if m.Served.Load() != 8 || m.Downloaded.Load() != 6 || m.Saved.Load() != 2 || m.Negative.Load() != 1 || m.LastSuccess.Load() == 0 {
+		t.Fatal("incorrect transfer or lookup accounting")
+	}
+}

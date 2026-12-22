@@ -147,7 +147,11 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 	engine := cache.New(blobs, metadata, cfg.Downloads, cfg.TransferTimeout)
 	engine.NegativeTTL = cfg.NegativeTTL
 	defer engine.Close()
+	handler := &gateway.Handler{Monitor: gateway.Monitor{Data: cfg.Data, Version: version, Capacity: cfg.MaxStorageBytes, Inventory: metadata.Inventory}, AdminToken: os.Getenv("BANDAR_ADMIN_TOKEN"), AccessLog: cfg.Logging.Access, Engine: engine, Repositories: repositories, Usage: blobs.Usage, MaxArtifactBytes: cfg.MaxArtifactBytes}
 	sweep := func(ctx context.Context) error {
+		start := time.Now()
+		before := blobs.Usage()
+		defer func() { handler.Monitor.GC.Observe(time.Since(start)) }()
 		cutoff := time.Now().Add(-cfg.Retention)
 		if blobs.Usage() >= cfg.MaxStorageBytes-cfg.MaxStorageBytes/10 {
 			cutoff = time.Now()
@@ -161,6 +165,7 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 			return errors.Join(err, accountingErr)
 		}
 		if err == nil {
+			handler.Monitor.GCBytes.Add(uint64(max(0, before-blobs.Usage())))
 			engine.Stats.GarbageCollections.Add(1)
 			engine.Stats.CollectedBlobs.Add(uint64(removed))
 			slog.Info("storage sweep", "orphan_blobs_removed", removed, "used_bytes", blobs.Usage())
@@ -173,12 +178,15 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 	// Compiling the embedded SQLite runtime leaves a large temporary heap.
 	// Return it once before accepting traffic, outside the request path.
 	debug.FreeOSMemory()
-	server := &http.Server{Addr: cfg.Listen, Handler: &gateway.Handler{AdminToken: os.Getenv("BANDAR_ADMIN_TOKEN"), AccessLog: cfg.Logging.Access, Engine: engine, Repositories: repositories, Usage: blobs.Usage, MaxArtifactBytes: cfg.MaxArtifactBytes}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
+	server := &http.Server{Addr: cfg.Listen, Handler: handler, ConnState: handler.Monitor.ConnState, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
 	}
 	gcCtx, cancelGC := context.WithCancel(ctx)
+	inventoryDone := make(chan struct{})
+	go func() { defer close(inventoryDone); handler.Monitor.Watch(gcCtx) }()
+	defer func() { cancelGC(); <-inventoryDone }()
 	warmDone := make(chan struct{})
 	go func() { defer close(warmDone); prefetch(gcCtx, cfg, repositories, engine.Refresh) }()
 	defer func() { cancelGC(); <-warmDone }()
@@ -250,10 +258,11 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 			}
 		}
 		identity := fmt.Sprintf("%s %s keyring=%s expiry=%t private=%t ttl=%s", repo.Name, origin.String(), trust, repo.RequireValidUntil, repo.AllowPrivate, repo.MetadataTTL)
+		metrics := new(cache.RepositoryMetrics)
 		var protocol cache.Protocol = aptPolicy
 		if repo.Type == "docker" {
 			protocol = oci.Adapter{MetadataTTL: repo.MetadataTTL}
-			client = oci.Client(client)
+			client = oci.ClientWithObserver(client, metrics.Token)
 			identity = "docker-v2 " + identity
 		}
 		for _, path := range repo.Prefetch {
@@ -261,7 +270,7 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 				return nil, fmt.Errorf("invalid prefetch target for %s", repo.Name)
 			}
 		}
-		repositories[repo.Name] = cache.Repository{Host: repo.Host, Metrics: new(cache.RepositoryMetrics), StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
+		repositories[repo.Name] = cache.Repository{Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
 	}
 	return repositories, nil
 }

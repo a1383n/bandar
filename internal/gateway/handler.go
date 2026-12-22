@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -17,6 +16,7 @@ import (
 )
 
 type Handler struct {
+	Monitor          Monitor
 	AdminToken       string
 	AccessLog        bool
 	MaxArtifactBytes int64
@@ -30,8 +30,13 @@ type Handler struct {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	h.Monitor.Active.Add(1)
+	recorder := &statusWriter{ResponseWriter: w, status: 200}
+	w = recorder
 	defer func() {
 		elapsed := time.Since(start)
+		h.Monitor.Active.Add(-1)
+		h.Monitor.record(r.Method, recorder.status, elapsed)
 		h.Requests.Add(1)
 		h.DurationNanos.Add(uint64(elapsed))
 	}()
@@ -45,7 +50,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serve(w, r, &cacheResult)
 		return
 	}
-	recorder := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	h.serve(recorder, r, &cacheResult)
 	slog.InfoContext(r.Context(), "HTTP access", "status", recorder.status,
 		"duration_ms", float64(time.Since(start))/float64(time.Millisecond), "cache_result", cacheResult)
@@ -68,6 +72,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	switch r.URL.Path {
+	case "/":
+		h.home(w, r)
+		return
 	case "/healthz", "/readyz":
 		w.WriteHeader(http.StatusOK)
 		return
@@ -114,6 +121,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 	defer release()
 	if repo.Protocol.Policy(core.CacheKey{Path: path}).Mode == core.CacheBypass {
 		*cacheResult = "bypass"
+		if repo.Metrics != nil {
+			repo.Metrics.Bypass.Add(1)
+		}
 		err := h.Engine.Bypass(r.Context(), repo, r.Method, path, h.MaxArtifactBytes, func(response *http.Response) {
 			for _, name := range []string{"Content-Type", "Content-Encoding"} {
 				if value := response.Header.Get(name); value != "" {
@@ -124,7 +134,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusOK)
 			if r.Method == http.MethodGet {
-				if _, err := io.Copy(countWriter{ResponseWriter: w, count: &h.Served}, response.Body); err != nil {
+				if _, err := io.Copy(countWriter{ResponseWriter: w, count: &h.Served, repo: repo.Metrics}, response.Body); err != nil {
 					slog.Warn("bypass stream interrupted", "repository", name)
 				}
 			}
@@ -211,7 +221,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	modified, _ := http.ParseTime(entry.LastModified)
-	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served}, r, path, modified, content)
+	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served, repo: repo.Metrics, saved: *cacheResult == "hit" || *cacheResult == "stale"}, r, path, modified, content)
 }
 
 func busy(w http.ResponseWriter) {
@@ -270,23 +280,18 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 type countWriter struct {
 	http.ResponseWriter
 	count *atomic.Uint64
+	repo  *cache.RepositoryMetrics
+	saved bool
 }
 
 func (w countWriter) Write(p []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(p)
 	w.count.Add(uint64(n))
-	return n, err
-}
-
-func (h *Handler) metrics(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	for name, repo := range h.Repositories {
-		if m := repo.Metrics; m != nil {
-			fmt.Fprintf(w, "bandar_repository_hits_total{repository=%q} %d\nbandar_repository_misses_total{repository=%q} %d\nbandar_repository_stale_total{repository=%q} %d\nbandar_repository_failures_total{repository=%q} %d\n", name, m.Hits.Load(), name, m.Misses.Load(), name, m.Stale.Load(), name, m.Failures.Load())
+	if w.repo != nil {
+		w.repo.Served.Add(uint64(n))
+		if w.saved {
+			w.repo.Saved.Add(uint64(n))
 		}
 	}
-	s := &h.Engine.Stats
-	fmt.Fprintf(w, "bandar_http_requests_total %d\nbandar_http_duration_seconds_total %f\nbandar_served_bytes_total %d\nbandar_cache_hits_total %d\nbandar_cache_misses_total %d\nbandar_coalesced_total %d\nbandar_upstream_requests_total %d\nbandar_fetch_failures_total %d\nbandar_revalidations_total %d\nbandar_downloaded_bytes_total %d\nbandar_storage_bytes %d\n", h.Requests.Load(), float64(h.DurationNanos.Load())/1e9, h.Served.Load(), s.Hits.Load(), s.Misses.Load(), s.Coalesced.Load(), s.Upstream.Load(), s.Failures.Load(), s.Revalidations.Load(), s.Downloaded.Load(), h.Usage())
-	fmt.Fprintf(w, "bandar_active_downloads %d\nbandar_integrity_failures_total %d\nbandar_gc_runs_total %d\nbandar_gc_blobs_removed_total %d\n", h.Engine.ActiveDownloads(), s.IntegrityFailures.Load(), s.GarbageCollections.Load(), s.CollectedBlobs.Load())
-
+	return n, err
 }

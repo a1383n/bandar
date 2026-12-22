@@ -70,3 +70,27 @@ func TestReopenVersionOne(t *testing.T) {
 		}
 	}
 }
+
+func TestInventory(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "inventory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, name := range []string{"one", "two", "negative"} {
+		entry := core.CacheEntry{Key: core.CacheKey{Repository: name, Path: "a"}, Status: 200}
+		entry.Blob.Size = 42
+		entry.Blob.Digest.Value = "shared"
+		if name == "negative" {
+			entry.Status = 404
+		}
+		if err = s.Put(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := s.Inventory(ctx)
+	if err != nil || snap.Saved != 42 || snap.Blobs != 1 || len(snap.Repos) != 2 || snap.Repos["one"].Bytes != 42 || snap.Repos["two"].Count != 1 {
+		t.Fatal(snap, err)
+	}
+}

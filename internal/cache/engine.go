@@ -116,6 +116,9 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, mode
 	old, err := e.metadata.Get(ctx, key)
 	if mode == normal && err == nil && time.Now().Before(old.ExpireAt) {
 		e.Stats.Hits.Add(1)
+		if old.Status == 404 && repo.Metrics != nil {
+			repo.Metrics.Negative.Add(1)
+		}
 		return old, "hit", nil
 	}
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
@@ -220,7 +223,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 			req.Header.Set("If-Modified-Since", old.LastModified)
 		}
 	}
-	response, err := e.do(repo.Client, req)
+	response, err := e.do(repo, req)
 	if err != nil {
 		if transientNetwork(err) {
 			return old, errUnavailable
@@ -334,6 +337,9 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 		return old, err
 	}
 	e.Stats.Downloaded.Add(uint64(entry.Blob.Size))
+	if repo.Metrics != nil {
+		repo.Metrics.Downloaded.Add(uint64(entry.Blob.Size))
+	}
 	if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
 		return old, errors.New("metadata expired during download")
 	}
@@ -401,7 +407,7 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 		return nil, err
 	}
 	req.Header.Set("Accept-Encoding", "identity")
-	response, err := e.do(repo.Client, req)
+	response, err := e.do(repo, req)
 	if err != nil {
 		return nil, errors.New("cannot fetch detached signature pair")
 	}
@@ -427,10 +433,17 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 	return body, nil
 }
 
-func (e *Engine) do(client *http.Client, req *http.Request) (*http.Response, error) {
+func (e *Engine) do(repo Repository, req *http.Request) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
 		e.Stats.Upstream.Add(1)
-		response, err := client.Do(req)
+		started := time.Now()
+		response, err := repo.Client.Do(req)
+		if m := repo.Metrics; m != nil {
+			if attempt > 0 {
+				m.Retries.Add(1)
+			}
+			m.ObserveResponse(response, err, time.Since(started))
+		}
 		// Transport errors can indicate a permanent policy rejection. Let the
 		// transport handle safe connection retries and retry explicit status codes.
 		if err != nil || attempt == 2 {
@@ -507,7 +520,7 @@ func (e *Engine) Bypass(ctx context.Context, repo Repository, method, path strin
 		return err
 	}
 	req.Header.Set("Accept-Encoding", "identity")
-	response, err := e.do(repo.Client, req)
+	response, err := e.do(repo, req)
 	if err != nil {
 		return errors.New("upstream request failed")
 	}
