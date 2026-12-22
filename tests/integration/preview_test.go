@@ -184,3 +184,20 @@ func TestManagementBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestForwardedAdminRequestDenied(t *testing.T) {
+	h, done := proxy(t, t.TempDir(), "https://example.invalid", time.Minute)
+	defer done()
+	h.AdminToken = strings.Repeat("x", 32)
+	for _, header := range []string{"Forwarded", "X-Forwarded-For"} {
+		r := httptest.NewRequest("GET", "/admin/", nil)
+		r.RemoteAddr = "127.0.0.1:8888"
+		r.Header.Set(header, "192.0.2.1")
+		r.SetBasicAuth("admin", h.AdminToken)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 404 {
+			t.Fatal(w.Code)
+		}
+	}
+}

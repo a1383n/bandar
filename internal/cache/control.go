@@ -36,7 +36,7 @@ func (e *Engine) Refresh(ctx context.Context, repo Repository, path string) erro
 		return ErrBusy
 	}
 	defer release()
-	entry, _, err := e.resolve(ctx, repo, path, true)
+	entry, _, err := e.resolve(ctx, repo, path, refresh)
 	if err == nil && entry.Status == 404 {
 		return core.ErrNotFound
 	}

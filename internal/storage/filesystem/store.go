@@ -12,12 +12,41 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/a1383n/bandar/internal/core"
+	"golang.org/x/sys/unix"
 )
 
+// A bounded set of slots serializes verification and publication per digest.
+// A collision costs a rehash, never a false hit.
+type verificationSlot struct {
+	sync.Mutex
+	digest string
+	stamp  fileStamp
+}
+
+type fileStamp struct {
+	dev, ino uint64
+	size     int64
+	changed  unix.Timespec
+}
+
+func stamp(f *os.File) (fileStamp, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return fileStamp{}, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fileStamp{}, errors.New("non-regular blob")
+	}
+	return fileStamp{uint64(st.Dev), uint64(st.Ino), st.Size, st.Ctim}, nil
+}
+
 type Store struct {
+	verified [4096]verificationSlot
+	checks   chan struct{}
 	root     string
 	limit    int64
 	capacity int64
@@ -51,7 +80,12 @@ func New(root string) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{root: root, limit: 1 << 30}, nil
+	return &Store{root: root, limit: 1 << 30, checks: make(chan struct{}, 4)}, nil
+}
+
+func (s *Store) slot(digest core.Digest) *verificationSlot {
+	prefix, _ := hex.DecodeString(digest.Value[:4])
+	return &s.verified[(int(prefix[0])<<4)|int(prefix[1]>>4)]
 }
 
 func (s *Store) blobPath(digest core.Digest) (string, error) {
@@ -107,11 +141,12 @@ func (s *Store) PutSized(ctx context.Context, reader io.Reader, expected *core.D
 			s.used.Add(retained - reserve)
 		}
 	}()
+	hasher := sha256.New()
 	var verifier hash.Hash
 	if expected != nil {
 		switch expected.Algorithm {
 		case "sha256":
-			verifier = sha256.New()
+			verifier = hasher
 		case "sha512":
 			verifier = sha512.New()
 		default:
@@ -131,13 +166,16 @@ func (s *Store) PutSized(ctx context.Context, reader io.Reader, expected *core.D
 		return core.Blob{}, err
 	}
 
-	defer os.Remove(tmp.Name())
+	staged := true
+	defer func() {
+		if staged {
+			os.Remove(tmp.Name())
+		}
+	}()
 	defer tmp.Close()
 
-	hasher := sha256.New()
-
 	writers := []io.Writer{tmp, hasher}
-	if verifier != nil {
+	if verifier != nil && expected.Algorithm != "sha256" {
 		writers = append(writers, verifier)
 	}
 	// Probe one byte beyond the limit without writing it to staging.
@@ -195,35 +233,44 @@ func (s *Store) PutSized(ctx context.Context, reader io.Reader, expected *core.D
 		return core.Blob{}, err
 	}
 
-	// Publish atomically without replacing existing content.
-	if err := os.Link(tmp.Name(), destination); err != nil {
-		if !errors.Is(err, os.ErrExist) {
+	slot := s.slot(digest)
+	slot.Lock()
+	defer slot.Unlock()
+	// Replace damaged regular files only after fully verifying and syncing staging.
+	if err := os.Link(tmp.Name(), destination); err == nil {
+		retained = size
+		// Unlink staging before releasing the slot. Removing a hard link
+		// changes ctime and would invalidate a concurrent reader's stamp.
+		if err := os.Remove(tmp.Name()); err != nil {
 			return core.Blob{}, err
 		}
-
-		info, err := os.Lstat(destination)
-		if err != nil {
-			return core.Blob{}, err
-		}
-
-		if !info.Mode().IsRegular() || info.Size() != size {
-			return core.Blob{}, fmt.Errorf("invalid existing blob")
-		}
-		existing, e := os.Open(destination)
-		if e != nil {
+		staged = false
+	} else if !errors.Is(err, os.ErrExist) {
+		return core.Blob{}, err
+	} else {
+		existing, e := s.open(ctx, slot, destination, digest.Value)
+		if e == nil {
+			if e = existing.Close(); e != nil {
+				return core.Blob{}, e
+			}
+		} else if errors.Is(e, core.ErrIntegrity) {
+			info, err := os.Lstat(destination)
+			if err != nil {
+				return core.Blob{}, err
+			}
+			if !info.Mode().IsRegular() {
+				return core.Blob{}, core.ErrIntegrity
+			}
+			if err := os.Rename(tmp.Name(), destination); err != nil {
+				return core.Blob{}, err
+			}
+			staged = false
+			// A restart may have counted the truncated length. Conservatively
+			// reserve growth until the next exclusive sweep reconciles usage.
+			retained = max(0, size-info.Size())
+		} else {
 			return core.Blob{}, e
 		}
-		verify := sha256.New()
-		_, e = io.Copy(verify, &contextReader{ctx: ctx, reader: existing})
-		closeErr := existing.Close()
-		if err := errors.Join(e, closeErr); err != nil {
-			return core.Blob{}, err
-		}
-		if hex.EncodeToString(verify.Sum(nil)) != digest.Value {
-			return core.Blob{}, fmt.Errorf("%w: existing blob digest mismatch", core.ErrIntegrity)
-		}
-	} else {
-		retained = size
 	}
 	for _, directory := range []string{filepath.Dir(destination), filepath.Dir(filepath.Dir(destination))} {
 		if err := syncDirectory(directory); err != nil {
@@ -250,15 +297,58 @@ func (s *Store) Open(
 		return nil, err
 	}
 
-	file, err := os.Open(path)
+	slot := s.slot(digest)
+	slot.Lock()
+	defer slot.Unlock()
+	file, err := s.open(ctx, slot, path, digest.Value)
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+// The caller holds the slot throughout. Read only regular files and never
+// follow a final symlink. A changed inode or change time requires a new hash.
+func (s *Store) open(ctx context.Context, slot *verificationSlot, path, value string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, core.ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-
-	return file, nil
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+		}
+	}()
+	before, err := stamp(f)
+	if err != nil {
+		return nil, err
+	}
+	if slot.digest != value || slot.stamp != before {
+		select {
+		case s.checks <- struct{}{}:
+			defer func() { <-s.checks }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		h := sha256.New()
+		if _, err := io.Copy(h, &contextReader{ctx: ctx, reader: io.NewSectionReader(f, 0, before.size)}); err != nil {
+			return nil, err
+		}
+		after, err := stamp(f)
+		if err != nil {
+			return nil, err
+		}
+		if before != after || hex.EncodeToString(h.Sum(nil)) != value {
+			return nil, core.ErrIntegrity
+		}
+		slot.digest, slot.stamp = value, before
+	}
+	ok = true
+	return f, nil
 }
 
 func (s *Store) Delete(
@@ -274,7 +364,23 @@ func (s *Store) Delete(
 		return err
 	}
 
+	slot := s.slot(digest)
+	slot.Lock()
+	defer slot.Unlock()
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("non-regular blob")
+	}
 	err = os.Remove(path)
+	if err == nil && s.capacity > 0 {
+		s.used.Add(-info.Size())
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

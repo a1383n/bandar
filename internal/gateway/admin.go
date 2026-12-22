@@ -49,7 +49,7 @@ func (h *Handler) UsageBytes() int64 { return h.Usage() }
 
 func (h *Handler) admin(w http.ResponseWriter, r *http.Request) {
 	addr, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil || !net.ParseIP(addr).IsLoopback() || h.AdminToken == "" {
+	if err != nil || !net.ParseIP(addr).IsLoopback() || h.AdminToken == "" || len(r.Header.Values("Forwarded")) > 0 || len(r.Header.Values("X-Forwarded-For")) > 0 {
 		http.NotFound(w, r)
 		return
 	}
@@ -93,7 +93,7 @@ func (h *Handler) admin(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, cache.ErrBusy):
-		http.Error(w, "busy", 503)
+		busy(w)
 	case errors.Is(err, core.ErrNotFound):
 		http.NotFound(w, r)
 	case err != nil:

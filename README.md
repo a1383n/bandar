@@ -22,6 +22,10 @@ curl -fsS http://127.0.0.1:8088/readyz
 Compose waits for the readiness probe to pass and runs Bandar in the
 background. The service binds to host loopback on port 8088. To choose
 another host port, set `BANDAR_PORT` and use that port in your APT URLs.
+For LAN access set `BANDAR_BIND` to a trusted interface address and restrict
+access at the firewall. Earlier development builds bound all IPv4 interfaces.
+To restore that behavior explicitly set `BANDAR_BIND=0.0.0.0` before recreating
+the container. The public proxy and metrics endpoints have no client login.
 The image runs as UID/GID 65532 and includes CA certificates and `gpgv`.
 The named volume preserves cache data across container replacement.
 

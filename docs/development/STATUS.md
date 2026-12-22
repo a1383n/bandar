@@ -1,5 +1,12 @@
 # Project status
 
+## Reliability review
+
+[Findings and measurements](plans/reliability-review.md) cover cache repair,
+loopback Compose defaults, bounded burst handling and failure recovery.
+Use `make stress` for local bursts. The current process measured about 31 MiB
+idle after startup. The older measurements below predate this change.
+
 ## Docker proxy preview
 
 Optional Docker origins serve read-only pulls alongside APT. See the
@@ -43,8 +50,8 @@ fix, documentation-only changes, and the version embedded in the amd64 image.
   is opt-in for explicitly configured cache paths.
 - Sweeps require quiescence. Sustained activity can defer GC. The capacity
   limit covers blobs and staged writes. SQLite files and verifier scratch
-  files are outside that accounting. Crash and disk-full fault injection,
-  schema upgrade from v1, and busy-service GC need broader tests.
+  files are outside that accounting. Process interruption, staging ENOSPC and v1 migration have regression
+  tests. Device-level failures and busy-service GC still need broader tests.
 - The multi-platform image workflow is unverified here. The public Go
   vulnerability database endpoint returned HTTP 403 in this environment.
 

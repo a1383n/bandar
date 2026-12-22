@@ -27,3 +27,18 @@ func TestFallbackBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestFreshnessRejectsUnsafeReuse(t *testing.T) {
+	for _, value := range []string{"private = \"header\"", "no-store "} {
+		if _, err := freshness(http.Header{"Cache-Control": {value}}, time.Hour); err == nil {
+			t.Error(value)
+		}
+	}
+	for _, h := range []http.Header{
+		{"Age": {"2147483648"}}, {"Age": {"0", "100"}}, {"Cache-Control": {"no-cache = \"header\""}},
+	} {
+		if ttl, err := freshness(h, time.Hour); err != nil || ttl != 0 {
+			t.Fatal(h, ttl, err)
+		}
+	}
+}

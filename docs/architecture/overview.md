@@ -37,3 +37,6 @@ routing, management controls, and optional fallback.
 The OCI client fixes manifest Accept types and obtains anonymous tokens
 from auth.docker.io for Docker Hub. Registry responses can supply an
 additional digest constraint before publication.
+
+[ADR 0005](../adr/0005-blob-recovery.md) covers cached file verification,
+repair and the limits of local corruption detection.

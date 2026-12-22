@@ -88,10 +88,23 @@ func (e *Engine) Open(ctx context.Context, entry core.CacheEntry) (io.ReadCloser
 }
 
 func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (core.CacheEntry, string, error) {
-	return e.resolve(ctx, repo, path, false)
+	return e.resolve(ctx, repo, path, normal)
 }
 
-func (e *Engine) resolve(ctx context.Context, repo Repository, path string, force bool) (entry core.CacheEntry, result string, err error) {
+type resolution uint8
+
+const (
+	normal resolution = iota
+	refresh
+	repair
+)
+
+// Repair retries a damaged hit once without relying on upstream validators.
+func (e *Engine) Repair(ctx context.Context, repo Repository, path string) (core.CacheEntry, string, error) {
+	return e.resolve(ctx, repo, path, repair)
+}
+
+func (e *Engine) resolve(ctx context.Context, repo Repository, path string, mode resolution) (entry core.CacheEntry, result string, err error) {
 	if repo.Metrics != nil {
 		defer func() { repo.Metrics.record(result, err) }()
 	}
@@ -101,7 +114,7 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, forc
 		return core.CacheEntry{}, "none", core.ErrNotFound
 	}
 	old, err := e.metadata.Get(ctx, key)
-	if !force && err == nil && time.Now().Before(old.ExpireAt) {
+	if mode == normal && err == nil && time.Now().Before(old.ExpireAt) {
 		e.Stats.Hits.Add(1)
 		return old, "hit", nil
 	}
@@ -132,7 +145,7 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, forc
 			e.mu.Unlock()
 			return old, "miss", ErrBusy
 		}
-		go e.run(f, repo, key, policy, force)
+		go e.run(f, repo, key, policy, mode)
 	} else {
 		e.Stats.Coalesced.Add(1)
 	}
@@ -141,7 +154,7 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, forc
 	case <-ctx.Done():
 		return old, "miss", ctx.Err()
 	case <-f.done:
-		if !force && canFallback(repo, policy, old, f.err, time.Now()) {
+		if mode == normal && canFallback(repo, policy, old, f.err, time.Now()) {
 			return old, "stale", nil
 		}
 		return f.entry, "miss", f.err
@@ -150,13 +163,13 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, forc
 
 var ErrBusy = errors.New("download concurrency exhausted")
 
-func (e *Engine) run(f *flight, repo Repository, key core.CacheKey, policy core.CachePolicy, force bool) {
+func (e *Engine) run(f *flight, repo Repository, key core.CacheKey, policy core.CachePolicy, mode resolution) {
 	defer e.workers.Done()
 	defer e.lifecycle.RUnlock()
 	ctx, cancel := context.WithTimeout(e.ctx, e.timeout)
 	defer cancel()
 	if release, ok := takeRepositorySlot(repo); ok {
-		f.entry, f.err = e.fetch(ctx, repo, key, policy, force)
+		f.entry, f.err = e.fetch(ctx, repo, key, policy, mode)
 		release()
 	} else {
 		f.err = ErrBusy
@@ -174,13 +187,13 @@ func (e *Engine) run(f *flight, repo Repository, key core.CacheKey, policy core.
 	e.mu.Unlock()
 }
 
-func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, policy core.CachePolicy, force bool) (core.CacheEntry, error) {
+func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, policy core.CachePolicy, mode resolution) (core.CacheEntry, error) {
 	// Recheck because another flight might have finished after the initial lookup.
 	old, err := e.metadata.Get(ctx, key)
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		return old, err
 	}
-	if !force && err == nil && time.Now().Before(old.ExpireAt) {
+	if mode == normal && err == nil && time.Now().Before(old.ExpireAt) {
 		return old, nil
 	}
 	peer := func(path string) ([]byte, error) { return e.metadataPeer(ctx, repo, path) }
@@ -196,10 +209,10 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 		return old, err
 	}
 	req.Header.Set("Accept-Encoding", "identity")
-	if force {
+	if mode != normal {
 		req.Header.Set("Cache-Control", "no-cache")
 	}
-	if old.Status == http.StatusOK && old.Generation == integrity.Generation {
+	if mode != repair && old.Status == http.StatusOK && old.Generation == integrity.Generation {
 		if old.ETag != "" {
 			req.Header.Set("If-None-Match", old.ETag)
 		}
@@ -225,11 +238,21 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	}
 	switch response.StatusCode {
 	case http.StatusNotModified:
-		if old.Status != http.StatusOK || old.Generation != integrity.Generation || (old.ETag == "" && old.LastModified == "") {
+		if mode == repair || old.Status != http.StatusOK || old.Generation != integrity.Generation || (old.ETag == "" && old.LastModified == "") {
 			return old, errors.New("unexpected upstream 304")
 		}
 		if response.Header.Get("ETag") != "" && old.ETag != "" && response.Header.Get("ETag") != old.ETag {
 			return old, errors.New("upstream changed validator on 304")
+		}
+		if verifier, ok := repo.Protocol.(responseVerifier); ok {
+			headers := response.Header.Clone()
+			if headers.Get("Content-Type") == "" {
+				headers.Set("Content-Type", old.ContentType)
+			}
+			d, err := verifier.ResponseDigest(key.Path, headers)
+			if err != nil || (d.Algorithm != "" && d != old.Blob.Digest) {
+				return old, core.ErrIntegrity
+			}
 		}
 		if response.Header.Get("Cache-Control") == "" {
 			ttl = 0
@@ -284,7 +307,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 		if err != nil {
 			return old, fmt.Errorf("%w: %w", core.ErrIntegrity, err)
 		}
-		if !entry.SignedUntil.IsZero() && !now.Before(entry.SignedUntil) {
+		if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
 			return old, errors.New("signed metadata expired")
 		}
 		source = bytes.NewReader(body)
@@ -311,6 +334,9 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 		return old, err
 	}
 	e.Stats.Downloaded.Add(uint64(entry.Blob.Size))
+	if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
+		return old, errors.New("metadata expired during download")
+	}
 	entry.ExpireAt = capExpiry(now.Add(ttl), entry.SignedUntil)
 	return entry, e.metadata.Put(ctx, entry)
 }
@@ -323,7 +349,7 @@ func capExpiry(fresh, signed time.Time) time.Time {
 }
 
 func freshness(headers http.Header, ttl time.Duration) (time.Duration, error) {
-	if headers.Get("Set-Cookie") != "" {
+	if len(headers.Values("Set-Cookie")) > 0 {
 		return 0, errors.New("upstream sent private response")
 	}
 	for _, value := range headers.Values("Vary") {
@@ -336,13 +362,13 @@ func freshness(headers http.Header, ttl time.Duration) (time.Duration, error) {
 	for _, value := range headers.Values("Cache-Control") {
 		for directive := range strings.SplitSeq(value, ",") {
 			name, arg, _ := strings.Cut(strings.ToLower(strings.TrimSpace(directive)), "=")
-			switch name {
+			switch strings.TrimSpace(name) {
 			case "private", "no-store":
 				return 0, errors.New("upstream disallows shared storage")
 			case "no-cache":
 				ttl = 0
 			case "max-age", "s-maxage":
-				seconds, err := strconv.ParseUint(strings.Trim(arg, `"`), 10, 31)
+				seconds, err := strconv.ParseUint(strings.Trim(strings.TrimSpace(arg), `"`), 10, 31)
 				if err != nil {
 					ttl = 0
 				} else {
@@ -356,7 +382,11 @@ func freshness(headers http.Header, ttl time.Duration) (time.Duration, error) {
 			ttl = min(ttl, time.Until(expiration))
 		}
 	}
-	if age, err := strconv.ParseUint(headers.Get("Age"), 10, 31); err == nil {
+	if ages := headers.Values("Age"); len(ages) > 0 {
+		age, err := strconv.ParseUint(ages[0], 10, 63)
+		if len(ages) != 1 || err != nil || age > uint64(max(ttl, 0)/time.Second) {
+			return 0, nil
+		}
 		ttl -= time.Duration(age) * time.Second
 	}
 	return max(0, ttl), nil

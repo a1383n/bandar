@@ -165,7 +165,7 @@ func (a Adapter) expiry(body []byte) (time.Time, error) {
 		if err != nil && (strings.HasSuffix(value, " UTC") || strings.HasSuffix(value, " GMT")) {
 			parsed, err = time.Parse(time.RFC1123, value)
 		}
-		if err != nil {
+		if err != nil || parsed.IsZero() {
 			return time.Time{}, fmt.Errorf("invalid Release %s", name)
 		}
 		*field = parsed
@@ -289,6 +289,9 @@ func (a Adapter) IndexIntegrity(ctx context.Context, path string, peer func(stri
 		fields := strings.Fields(line)
 		if len(fields) != 3 || fields[2] != parts[2] || result.Digest.Algorithm == "sha512" && algorithm == "sha256" {
 			continue
+		}
+		if result.Digest.Algorithm == algorithm {
+			return result, errors.New("duplicate signed index commitment")
 		}
 		size, e := strconv.ParseInt(fields[1], 10, 64)
 		if e != nil || size < 0 {

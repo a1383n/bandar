@@ -66,3 +66,9 @@ func TestExpiryAndByHash(t *testing.T) {
 		}
 	}
 }
+
+func TestZeroExpiryIsNotMissing(t *testing.T) {
+	if _, err := (Adapter{}).expiry([]byte("Valid-Until: Mon, 01 Jan 0001 00:00:00 +0000\n")); err == nil {
+		t.Fatal("zero date confused with missing expiry")
+	}
+}

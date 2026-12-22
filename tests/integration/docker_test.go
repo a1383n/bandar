@@ -89,3 +89,32 @@ func TestDockerProxy(t *testing.T) {
 		t.Fatal("cached corrupt representation")
 	}
 }
+
+func TestConflictingRegistryRevalidation(t *testing.T) {
+	const doc = `{"schemaVersion":2,"manifests":[]}`
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"stable"`)
+		if r.Header.Get("If-None-Match") != "" {
+			w.Header().Set("Docker-Content-Digest", "sha256:"+strings.Repeat("a", 64))
+			w.Header().Set("Cache-Control", "max-age=600")
+			w.WriteHeader(304)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Content-Type", "application/vnd.oci.image.index.v1+json")
+		fmt.Fprint(w, doc)
+	}))
+	defer origin.Close()
+	h, done := proxy(t, t.TempDir(), origin.URL, time.Hour)
+	defer done()
+	repo := h.Repositories["test"]
+	repo.Protocol = oci.Adapter{MetadataTTL: time.Hour}
+	h.Repositories["test"] = repo
+	for _, want := range []int{200, 502, 502} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/v2/library/test/manifests/tag", nil))
+		if w.Code != want {
+			t.Fatalf("got %d want %d", w.Code, want)
+		}
+	}
+}

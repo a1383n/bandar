@@ -140,6 +140,12 @@ func Load(path string) (Config, error) {
 		if e != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			return c, fmt.Errorf("invalid upstream at index %d", i)
 		}
+		if port := u.Port(); port != "" {
+			n, err := strconv.ParseUint(port, 10, 16)
+			if err != nil || n == 0 {
+				return c, fmt.Errorf("invalid upstream port at index %d", i)
+			}
+		}
 		if r.Type == "docker" {
 			r.Host = strings.ToLower(r.Host)
 			if r.Host != "" {

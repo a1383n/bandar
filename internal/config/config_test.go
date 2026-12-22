@@ -18,6 +18,8 @@ func TestLoad(t *testing.T) {
 		valid      bool
 	}{
 		{"valid", base, true},
+		{"port overflow", strings.Replace(base, ".invalid/", ".invalid:65536/", 1), false},
+		{"port zero", strings.Replace(base, ".invalid/", ".invalid:0/", 1), false},
 		{"mixed", base + docker, true},
 		{"multiple hosts", base + docker + "    host: one.example\n" + strings.Replace(docker, "name: hub", "name: second", 1) + "    host: two.example\n", true},
 		{"duplicate hosts", base + docker + "    host: one.example\n" + strings.Replace(docker, "name: hub", "name: second", 1) + "    host: ONE.example\n", false},

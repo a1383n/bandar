@@ -108,7 +108,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 	}
 	release, ok := h.Engine.ReadLease()
 	if !ok {
-		http.Error(w, "cache maintenance in progress", http.StatusServiceUnavailable)
+		busy(w)
 		return
 	}
 	defer release()
@@ -136,42 +136,57 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 		case errors.Is(err, core.ErrNotFound):
 			http.NotFound(w, r)
 		case errors.Is(err, cache.ErrBusy):
-			http.Error(w, "download capacity unavailable", http.StatusServiceUnavailable)
+			busy(w)
 		case err != nil:
 			http.Error(w, "repository resource unavailable", http.StatusBadGateway)
 		}
 		return
 	}
 	entry, result, err := h.Engine.Resolve(r.Context(), repo, path)
-	*cacheResult = result
-	if limited(w, err) {
-		return
+	var file io.ReadCloser
+	for attempt := 0; ; attempt++ {
+		*cacheResult = result
+		if limited(w, err) {
+			return
+		}
+		if result == "stale" {
+			w.Header().Set("Cache-Status", "Bandar; fwd=stale")
+		}
+		switch {
+		case errors.Is(err, core.ErrNotFound) || entry.Status == http.StatusNotFound && err == nil:
+			http.NotFound(w, r)
+			return
+		case errors.Is(err, cache.ErrBusy):
+			busy(w)
+			return
+		case err != nil:
+			slog.Warn("repository fetch failed", "repository", name)
+			http.Error(w, "repository resource unavailable", http.StatusBadGateway)
+			return
+		}
+		if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
+			http.Error(w, "repository metadata expired", http.StatusBadGateway)
+			return
+		}
+		file, err = h.Engine.Open(r.Context(), entry)
+		if attempt == 0 && result != "stale" && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrIntegrity)) {
+			if errors.Is(err, core.ErrIntegrity) {
+				h.Engine.Stats.IntegrityFailures.Add(1)
+			}
+			entry, result, err = h.Engine.Repair(r.Context(), repo, path)
+			continue
+		}
+		if err != nil {
+			http.Error(w, "cached resource unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		break
 	}
-	if result == "stale" {
-		w.Header().Set("Cache-Status", "Bandar; fwd=stale")
-	}
-	switch {
-	case errors.Is(err, core.ErrNotFound) || entry.Status == http.StatusNotFound && err == nil:
-		http.NotFound(w, r)
-		return
-	case errors.Is(err, cache.ErrBusy):
-		http.Error(w, "download capacity unavailable", http.StatusServiceUnavailable)
-		return
-	case err != nil:
-		slog.Warn("repository fetch failed", "repository", name)
-		http.Error(w, "repository resource unavailable", http.StatusBadGateway)
-		return
-	}
+	defer file.Close()
 	if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
 		http.Error(w, "repository metadata expired", http.StatusBadGateway)
 		return
 	}
-	file, err := h.Engine.Open(r.Context(), entry)
-	if err != nil {
-		http.Error(w, "cached resource unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	defer file.Close()
 	content, ok := file.(io.ReadSeeker)
 	if !ok {
 		http.Error(w, "cached resource cannot be read", http.StatusInternalServerError)
@@ -197,6 +212,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 	}
 	modified, _ := http.ParseTime(entry.LastModified)
 	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served}, r, path, modified, content)
+}
+
+func busy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "cache busy", http.StatusServiceUnavailable)
 }
 
 func parseRoute(r *http.Request) (string, string, bool) {
