@@ -1,3 +1,9 @@
+# [0.1.0-beta.3](https://github.com/a1383n/bandar/compare/v0.1.0-beta.2...v0.1.0-beta.3) (2026-12-22)
+
+### Bug Fixes
+
+* **compose:** allow published beta images in isolated pilot deployments ([59b26ea](https://github.com/a1383n/bandar/commit/59b26ea91c640111730a8d5a3f277209082afd33))
+
 # [0.1.0-beta.2](https://github.com/a1383n/bandar/compare/v0.1.0-beta.1...v0.1.0-beta.2) (2026-12-22)
 
 ### Bug Fixes
