@@ -85,6 +85,8 @@ Before completion:
 
 ## Git and safety
 
+- Use `dev` as the default working branch unless the user directs otherwise.
+
 - Preserve unrelated changes. Obtain permission for destructive Git operations.
 - Commit, push, tag, or publish only with authorization.
 - Keep credentials out of tracked files and redact secrets from reports and logs.
