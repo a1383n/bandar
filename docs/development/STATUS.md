@@ -80,7 +80,7 @@ and gpgv, and Docker reported a size of 32.9 MB.
 ## Security update
 
 Go 1.26.12 addresses the standard-library advisories reported for Go 1.26.8.
-The module minimum, CI toolchain selection and pinned Docker builder use
+The module minimum, CI toolchain selection and Docker builder use
 Go 1.26.12. The remaining module-level Windows advisory GO-2026-5024 was
 addressed by updating golang.org/x/sys to v0.44.0.
 
@@ -88,6 +88,14 @@ Vet, race tests and the local APT end-to-end tests passed on the updated
 versions. The govulncheck source scan found no vulnerabilities using a local
 index of 4,999 OSV entries from the Go advisory repository at `f764e30`.
 The CI scan still uses the public advisory endpoint.
+
+The Dockerfile selects its base images by the `golang:1.26.12-alpine` and
+`alpine:3.23` version tags, uses their CA trust stores, and reuses the Go
+compilation cache across builds. Compose configuration validation passed.
+Image build verification was blocked by local Docker access permissions.
+
+Compose defaults to the published `ghcr.io/a1383n/bandar:dev` image. The CI
+smoke test sets `BANDAR_IMAGE=bandar:local` to exercise a build from source.
 
 ## Live APT verification
 

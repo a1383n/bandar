@@ -1,6 +1,6 @@
 services:
   bandar:
-    image: bandar:local
+    image: ${BANDAR_IMAGE:-ghcr.io/a1383n/bandar:dev}
     build: .
     ports:
       - "${BANDAR_BIND:-127.0.0.1}:${BANDAR_PORT:-8088}:8080"

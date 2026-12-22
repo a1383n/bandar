@@ -1,5 +1,21 @@
 # Bandar (بندر)
 
+## Contents
+
+- **Getting started**
+  - [Start Bandar with Docker Compose](#quick-start-with-docker)
+  - [Run a published beta image](#published-beta-images)
+- **Configuration and operations**
+  - [Configure Docker Hub](#docker-pull-through-proxy-preview)
+  - [Complete configuration example](#complete-configuration-example)
+  - [Deployment settings](#configuration-and-deployment)
+    - [Logging](#logging)
+    - [Outbound proxy](#outbound-proxy)
+  - [Cache and trust](#cache-and-trust)
+- **Development**
+  - [Build from source](#build-from-source)
+  - [Run development checks](#development)
+
 **Your packages. Closer to home.**
 
 Bandar is a Linux-first pull-through proxy for APT and public Docker images.
@@ -12,33 +28,97 @@ Open `/` to see the service name, purpose and running binary version. Online mea
 
 ## Quick start with Docker
 
-Install Docker Engine or Docker Desktop with Compose, then run from the
-repository root:
+Run these commands in order in a POSIX shell with Docker Compose and `curl`.
+They download the current files from `dev` and run the published `dev` image
+for Linux amd64.
 
 ```sh
-docker compose up --build --wait
+mkdir bandar && cd bandar && mkdir configs
+
+base=https://raw.githubusercontent.com/a1383n/bandar/dev
+
+curl -fsSL "$base/configs/bandar.yaml" -o configs/bandar.yaml
+
+curl -fsSL "$base/compose.yaml" -o compose.yaml
+
+docker compose up -d
+```
+
+Check that Bandar is ready.
+
+```sh
 docker compose ps
 curl -fsS http://127.0.0.1:8088/readyz
 ```
 
-Compose waits for the readiness probe to pass and runs Bandar in the
-background. The service binds to host loopback on port 8088. To choose
-another host port, set `BANDAR_PORT` and use that port in your APT URLs.
-For LAN access set `BANDAR_BIND` to a trusted interface address and restrict
-access at the firewall. Earlier development builds bound all IPv4 interfaces.
-To restore that behavior explicitly set `BANDAR_BIND=0.0.0.0` before recreating
-the container. The public proxy and metrics endpoints have no client login.
-The image runs as UID/GID 65532 and includes CA certificates and `gpgv`.
-The named volume preserves cache data across container replacement.
-
-Compose mounts [configs/bandar.yaml](configs/bandar.yaml) read-only. To apply
-YAML edits, run `docker compose restart bandar`. For environment changes,
-rerun `docker compose up --wait` to recreate the service as needed.
+Follow the service logs or stop the Compose stack with these commands.
 
 ```sh
 docker compose logs -f bandar
 docker compose down
 ```
+
+Compose runs Bandar in the background. The service binds to host loopback
+on port 8088. To choose
+another host port, set `BANDAR_PORT` and use that port in your APT URLs.
+For LAN access, set `BANDAR_BIND` to the host interface address and restrict
+access at the firewall. The public proxy and metrics endpoints have no client
+login.
+The image runs as UID/GID 65532 and includes CA certificates and `gpgv`.
+The named volume preserves cache data across container replacement. To build
+and run from a source checkout, run this from the repository root.
+
+```sh
+BANDAR_IMAGE=bandar:local docker compose up --build --wait
+```
+
+Compose mounts [configs/bandar.yaml](configs/bandar.yaml) read-only. To apply
+YAML edits, run `docker compose restart bandar`. For environment changes,
+rerun the startup command to recreate the service as needed.
+
+## Published beta images
+
+After the first successful release workflow, GitHub Packages contains the
+Linux amd64 beta image. Use an exact release tag to run a published image:
+
+```sh
+docker pull ghcr.io/a1383n/bandar:0.1.0-beta.1
+```
+
+See the [release workflow guide](docs/development/RELEASES.md) for release
+rules and how to run the image with Compose.
+
+## Docker pull-through proxy (preview)
+
+In [configs/bandar.yaml](configs/bandar.yaml), add this entry under the existing
+`repositories:` key alongside the APT entries.
+
+```yaml
+  - name: dockerhub
+    type: docker
+    upstream: https://registry-1.docker.io
+```
+
+If Bandar is already running, reload the configuration.
+
+```sh
+docker compose restart bandar
+```
+
+Use a TLS reverse proxy for remote clients. Anyone with access can pull
+public content through the configured origin. The repository name is internal.
+One registry can omit `host`. Multiple registries require distinct hostnames.
+Client credentials are ignored. Anonymous Bearer tokens are scoped to a
+repository and cached in memory. Docker Hub uses auth.docker.io. Other
+registries need anonymous access or a same-origin HTTPS Bearer realm. HTTP origins require explicit `allow_private: true`
+and should be limited to trusted test networks.
+
+GET and HEAD support Docker schema 2, OCI manifests, image indexes and
+SHA-256 blobs. Clients select the platform. Tags revalidate after the configured
+TTL. Digest requests have a one-year freshness ceiling. Upstream cache rules
+can shorten both. A cold HEAD fetches the complete object. Manifests are
+limited to 2 MiB and layers must fit the artifact and transfer limits.
+Push, delete, tag listing and private images are unsupported.
 
 ## Complete configuration example
 
@@ -56,7 +136,7 @@ data: "./data"
 logging:
   format: json                    # json or text
   level: info                     # debug, info, warn, or error
-  access: false                   # Enable per-request access logs at info level
+  access: true                    # Enable per-request access logs at info level
 
 proxy:
   url: ""                         # Direct by default. Example: socks5://proxy:1080
@@ -101,63 +181,6 @@ proxy:
   url: "http://proxy:3128"  # Or socks5://proxy:1080
   exclude_domains: ["archive.ubuntu.com"]
 ```
-
-## Docker pull-through proxy (preview)
-
-Append one entry to the existing `repositories` list and restart Bandar.
-
-```yaml
-  - name: dockerhub
-    type: docker
-    upstream: https://registry-1.docker.io
-    metadata_ttl: 1m
-```
-
-With the default Compose port and a local Docker daemon, try an explicit pull.
-
-```sh
-curl -fsS http://127.0.0.1:8088/v2/
-docker pull 127.0.0.1:8088/library/alpine:latest
-```
-
-Use a TLS reverse proxy for remote clients. Anyone with access can pull
-public content through the configured origin. The repository name is internal.
-One registry can omit `host`. Multiple registries require distinct hostnames.
-Client credentials are ignored. Anonymous Bearer tokens are scoped to a
-repository and cached in memory. Docker Hub uses auth.docker.io. Other
-registries need anonymous access or a same-origin HTTPS Bearer realm. HTTP origins require explicit `allow_private: true`
-and should be limited to trusted test networks.
-
-GET and HEAD support Docker schema 2, OCI manifests, image indexes and
-SHA-256 blobs. Clients select the platform. Tags revalidate after the configured
-TTL. Digest requests have a one-year freshness ceiling. Upstream cache rules
-can shorten both. A cold HEAD fetches the complete object. Manifests are
-limited to 2 MiB and layers must fit the artifact and transfer limits.
-Push, delete, tag listing and private images are unsupported.
-
-## Use Bandar from APT
-
-The example routes Ubuntu, Ubuntu security, and Debian repositories. Change
-the APT URI to Bandar while preserving your original suites, components,
-architectures and trust settings. For example, on a machine that reaches
-Bandar through localhost:
-
-```text
-deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://127.0.0.1:8088/repositories/ubuntu resolute main universe
-```
-
-A Debian Deb822 example:
-
-```text
-Types: deb
-URIs: http://127.0.0.1:8088/repositories/debian
-Suites: trixie
-Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
-```
-
-Run `sudo apt-get update` after changing the relevant source. Signature and
-package checking stay enabled in APT.
 
 ## Configuration and deployment
 
@@ -237,18 +260,6 @@ SQLite files and small metadata verification buffers are separate. A single
 process owns a data directory. Startup and idle sweeps reclaim unreferenced
 content. Sustained traffic can defer GC, and storage saturation fails new fills
 until resources are available. See [current limitations](docs/development/STATUS.md).
-
-## Published beta images
-
-After the first successful release workflow, GitHub Packages contains the
-Linux amd64 beta image. Use an exact release tag to run a published image:
-
-```sh
-docker pull ghcr.io/a1383n/bandar:0.1.0-beta.1
-```
-
-See the [release workflow guide](docs/development/RELEASES.md) for release
-rules and how to run the image with Compose.
 
 ## Build from source
 

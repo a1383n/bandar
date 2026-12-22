@@ -19,6 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
       - run: docker compose up --build --wait --wait-timeout 60
+        env:
+          BANDAR_IMAGE: bandar:local
       - run: curl --fail --silent --show-error http://127.0.0.1:8088/readyz
       - if: always()
         run: docker compose logs --no-color
