@@ -1,3 +1,18 @@
+# [0.1.0-beta.2](https://github.com/a1383n/bandar/compare/v0.1.0-beta.1...v0.1.0-beta.2) (2026-12-22)
+
+### Bug Fixes
+
+* upgrade Alpine runtime packages and add ARM64 and proxy safety checks ([8d3a6a6](https://github.com/a1383n/bandar/commit/8d3a6a6a2d6b972f7fd8c0c767c09d5b3a276f68))
+* validate signed APT index checksums regardless of section order ([83a337b](https://github.com/a1383n/bandar/commit/83a337bc4e5a4861c70712ce980a5ba9398846db))
+* verify and repair cached blobs, reduce idle memory and harden proxy defaults ([4358d50](https://github.com/a1383n/bandar/commit/4358d50b8e6fa6b3800344a31726a2973e5bdcc1))
+
+### Features
+
+* add Alpine proxy caching and prepare the beta 2 pilot ([b46ad58](https://github.com/a1383n/bandar/commit/b46ad580294405d09cbc18fbeadd6709cac51bf5))
+* add Docker pull-through proxies and cache management for APT and OCI ([6c94aaf](https://github.com/a1383n/bandar/commit/6c94aaf233e7fb7163b2b06ca4aa709ea4a1cffa))
+* add public npm and Composer 2 proxy caching ([a16077a](https://github.com/a1383n/bandar/commit/a16077a7c63b7d3d5f338c4512e372a85d3d5d2a))
+* expand Prometheus metrics and add Grafana dashboard and service status page ([8157abe](https://github.com/a1383n/bandar/commit/8157abe8dc0716a6f2572e4d94a19ce42e4dfefd))
+
 # [0.1.0-beta.1](https://github.com/a1383n/bandar/compare/7527b5479241f87f8b813da80c73802984911496...v0.1.0-beta.1) (2026-12-22)
 
 ### Features
