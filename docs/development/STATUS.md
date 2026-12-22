@@ -14,6 +14,10 @@ YAML or environment variables. Domain exclusions retain direct dialing.
 Logs default to JSON at info level. YAML and environment settings can select
 text output and debug, info, warn, or error verbosity.
 
+Optional HTTP access logs are available through `logging.access`. They record
+status, elapsed time, and the cache lookup result at info level. Health and
+metrics endpoints are excluded.
+
 ## Release automation
 
 The [beta release workflow](RELEASES.md) runs after CI verification on

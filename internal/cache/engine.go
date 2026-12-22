@@ -80,25 +80,25 @@ func (e *Engine) Open(ctx context.Context, entry core.CacheEntry) (io.ReadCloser
 	return e.blobs.Open(ctx, entry.Blob.Digest)
 }
 
-func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (core.CacheEntry, error) {
+func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (core.CacheEntry, string, error) {
 	key := core.CacheKey{Repository: repo.Identity, Path: path}
 	policy := repo.Protocol.Policy(key)
 	if policy.Mode == core.CacheReject || policy.Mode == core.CacheBypass {
-		return core.CacheEntry{}, core.ErrNotFound
+		return core.CacheEntry{}, "none", core.ErrNotFound
 	}
 	old, err := e.metadata.Get(ctx, key)
 	if err == nil && time.Now().Before(old.ExpireAt) {
 		e.Stats.Hits.Add(1)
-		return old, nil
+		return old, "hit", nil
 	}
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
-		return old, err
+		return old, "none", err
 	}
 	e.Stats.Misses.Add(1)
 	e.mu.Lock()
 	if e.ctx.Err() != nil {
 		e.mu.Unlock()
-		return old, e.ctx.Err()
+		return old, "miss", e.ctx.Err()
 	}
 	f, exists := e.flights[key]
 	if !exists {
@@ -106,7 +106,7 @@ func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (cor
 		case e.slots <- struct{}{}:
 		default:
 			e.mu.Unlock()
-			return old, ErrBusy
+			return old, "miss", ErrBusy
 		}
 		f = &flight{done: make(chan struct{})}
 		e.flights[key] = f
@@ -116,7 +116,7 @@ func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (cor
 			<-e.slots
 			e.workers.Done()
 			e.mu.Unlock()
-			return old, ErrBusy
+			return old, "miss", ErrBusy
 		}
 		go e.run(f, repo, key, policy)
 	} else {
@@ -125,9 +125,9 @@ func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (cor
 	e.mu.Unlock()
 	select {
 	case <-ctx.Done():
-		return old, ctx.Err()
+		return old, "miss", ctx.Err()
 	case <-f.done:
-		return f.entry, f.err
+		return f.entry, "miss", f.err
 	}
 }
 

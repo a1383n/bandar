@@ -16,6 +16,7 @@ import (
 )
 
 type Handler struct {
+	AccessLog        bool
 	MaxArtifactBytes int64
 	Engine           *cache.Engine
 	Repositories     map[string]cache.Repository
@@ -31,8 +32,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		elapsed := time.Since(start)
 		h.Requests.Add(1)
 		h.DurationNanos.Add(uint64(elapsed))
-		slog.DebugContext(r.Context(), "HTTP request completed", "duration_ms", float64(elapsed)/float64(time.Millisecond))
 	}()
+	switch r.URL.Path {
+	case "/healthz", "/readyz", "/metrics":
+		h.serve(w, r, new(string))
+		return
+	}
+	cacheResult := "none"
+	if !h.AccessLog || !slog.Default().Enabled(r.Context(), slog.LevelInfo) {
+		h.serve(w, r, &cacheResult)
+		return
+	}
+	recorder := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	h.serve(recorder, r, &cacheResult)
+	slog.InfoContext(r.Context(), "HTTP access", "status", recorder.status,
+		"duration_ms", float64(time.Since(start))/float64(time.Millisecond), "cache_result", cacheResult)
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -69,6 +86,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	if repo.Protocol.Policy(core.CacheKey{Path: path}).Mode == core.CacheBypass {
+		*cacheResult = "bypass"
 		err := h.Engine.Bypass(r.Context(), repo, r.Method, path, h.MaxArtifactBytes, func(response *http.Response) {
 			for _, name := range []string{"Content-Type", "Content-Encoding"} {
 				if value := response.Header.Get(name); value != "" {
@@ -94,7 +112,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	entry, err := h.Engine.Resolve(r.Context(), repo, path)
+	entry, result, err := h.Engine.Resolve(r.Context(), repo, path)
+	*cacheResult = result
 	switch {
 	case errors.Is(err, core.ErrNotFound) || entry.Status == http.StatusNotFound && err == nil:
 		http.NotFound(w, r)
@@ -103,7 +122,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "download capacity unavailable", http.StatusServiceUnavailable)
 		return
 	case err != nil:
-		slog.Warn("repository fetch failed", "repository", name, "reason", err.Error())
+		slog.Warn("repository fetch failed", "repository", name)
 		http.Error(w, "repository resource unavailable", http.StatusBadGateway)
 		return
 	}
@@ -159,6 +178,28 @@ func parseRoute(r *http.Request) (string, string, bool) {
 		}
 	}
 	return name, path, true
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.ResponseWriter.WriteHeader(status)
+	if status >= 200 {
+		w.status = status
+		w.wroteHeader = true
+	}
+}
+
+func (w *statusWriter) Write(p []byte) (int, error) {
+	w.wroteHeader = true
+	return w.ResponseWriter.Write(p)
 }
 
 type countWriter struct {

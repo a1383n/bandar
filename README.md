@@ -49,6 +49,7 @@ data: "./data"
 logging:
   format: json                    # json or text
   level: info                     # debug, info, warn, or error
+  access: false                   # Enable per-request access logs at info level
 
 proxy:
   url: ""                         # Direct by default. Example: socks5://proxy:1080
@@ -136,6 +137,12 @@ environment overrides to Bandar.
 BANDAR_LOG_FORMAT=text BANDAR_LOG_LEVEL=debug docker compose up --wait
 docker compose logs -f bandar
 ```
+
+Set `logging.access: true` to log HTTP status, duration in milliseconds,
+and cache lookup result at info level. A stale or missing cache entry logs
+`miss`, a fresh entry logs `hit`, and uncached proxying logs `bypass`.
+Requests without a cache decision log `none`. Health and metrics endpoints
+are excluded. Access records omit URLs, client addresses, and headers.
 
 ### Outbound proxy
 

@@ -168,7 +168,7 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 	if err = sweep(ctx); err != nil {
 		return err
 	}
-	server := &http.Server{Addr: cfg.Listen, Handler: &gateway.Handler{Engine: engine, Repositories: repositories, Usage: blobs.Usage, MaxArtifactBytes: cfg.MaxArtifactBytes}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
+	server := &http.Server{Addr: cfg.Listen, Handler: &gateway.Handler{AccessLog: cfg.Logging.Access, Engine: engine, Repositories: repositories, Usage: blobs.Usage, MaxArtifactBytes: cfg.MaxArtifactBytes}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err

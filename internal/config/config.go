@@ -31,6 +31,7 @@ type Proxy struct {
 }
 
 type Logging struct {
+	Access bool   `yaml:"access"`
 	Format string `yaml:"format"`
 	Level  string `yaml:"level"`
 }
