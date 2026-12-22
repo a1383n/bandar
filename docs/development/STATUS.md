@@ -1,5 +1,7 @@
 # Project status
 
+See [unreleased beta notes](BETA.md) and [short compatibility checks](plans/beta-check.md).
+
 
 GET / serves an embedded status page with the running version. Automated probes continue to use /healthz and /readyz.
 ## Monitoring
