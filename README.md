@@ -35,13 +35,22 @@ for Linux amd64.
 ```sh
 mkdir bandar && cd bandar && mkdir configs
 
-base=https://raw.githubusercontent.com/a1383n/bandar/dev
+curl -fsSL https://raw.githubusercontent.com/a1383n/bandar/dev/configs/bandar.yaml -o configs/bandar.yaml
 
-curl -fsSL "$base/configs/bandar.yaml" -o configs/bandar.yaml
-
-curl -fsSL "$base/compose.yaml" -o compose.yaml
+curl -fsSL https://raw.githubusercontent.com/a1383n/bandar/dev/compose.yaml -o compose.yaml
 
 docker compose up -d
+```
+
+If the download URLs return `404` and you have repository access, run these
+commands with GitHub CLI from the same directory in place of the two downloads.
+
+```sh
+gh auth login
+
+gh api -H 'Accept: application/vnd.github.raw+json' 'repos/a1383n/bandar/contents/configs/bandar.yaml?ref=dev' > configs/bandar.yaml
+
+gh api -H 'Accept: application/vnd.github.raw+json' 'repos/a1383n/bandar/contents/compose.yaml?ref=dev' > compose.yaml
 ```
 
 Check that Bandar is ready.
