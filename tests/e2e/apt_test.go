@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,48 +31,8 @@ func TestAPTClient(t *testing.T) {
 	origin := httptest.NewServer(http.FileServer(http.Dir(filepath.Join(fixture, "repo"))))
 	defer origin.Close()
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "bandar")
-	build := exec.Command("go", "build", "-o", bin, "../../cmd/bandar")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
-	config := filepath.Join(dir, "bandar.yaml")
-	body := fmt.Sprintf("listen: 127.0.0.1:0\ndata: %q\nrepositories:\n  - name: test\n    type: apt\n    upstream: %q\n    allow_private: true\n    keyring: %q\n", filepath.Join(dir, "data"), origin.URL, filepath.Join(fixture, "archive.gpg"))
-	write(t, config, body)
-	command := exec.Command(bin, "serve", "-config", config)
-	stderr, err := command.StderrPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		command.Process.Signal(os.Interrupt)
-		if err := command.Wait(); err != nil {
-			t.Error(err)
-		}
-	}()
-	addr := listenAddress(t, stderr)
-	state := filepath.Join(dir, "apt")
-	for _, sub := range []string{"lists/partial", "cache/archives/partial", "empty"} {
-		if err = os.MkdirAll(filepath.Join(state, sub), 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sources := filepath.Join(state, "sources.list")
-	write(t, sources, fmt.Sprintf("deb [arch=amd64 signed-by=%s] http://%s/repositories/test stable main\n", filepath.Join(fixture, "archive.gpg"), addr))
-	status := filepath.Join(state, "status")
-	write(t, status, "")
-	args := []string{"-o", "Dir::Etc::sourcelist=" + sources, "-o", "Dir::Etc::sourceparts=" + filepath.Join(state, "empty"), "-o", "Dir::State::lists=" + filepath.Join(state, "lists"), "-o", "Dir::State::status=" + status, "-o", "Dir::Cache=" + filepath.Join(state, "cache"), "-o", "APT::Architecture=amd64", "-o", "Acquire::Languages=none", "-o", "Acquire::Retries=0", "-o", "Acquire::http::Timeout=5"}
-	apt := func(action ...string) {
-		t.Helper()
-		cmd := exec.Command("apt-get", append(append([]string{}, args...), action...)...)
-		cmd.Dir = dir
-		if data, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("apt %v: %v\n%s", action, err, data)
-		}
-	}
+	addr := startBandar(t, dir, fmt.Sprintf("  - name: test\n    type: apt\n    upstream: %q\n    allow_private: true\n    keyring: %q\n", origin.URL, filepath.Join(fixture, "archive.gpg")))
+	apt := aptClient(t, dir, fmt.Sprintf("deb [arch=amd64 signed-by=%s] http://%s/repositories/test stable main\n", filepath.Join(fixture, "archive.gpg"), addr))
 	client := http.Client{Timeout: 5 * time.Second}
 	for _, name := range []string{"Release", "Release.gpg"} {
 		response, err := client.Get("http://" + addr + "/repositories/test/dists/stable/" + name)
@@ -126,4 +87,60 @@ func listenAddress(t *testing.T, stderr io.Reader) string {
 	}
 	t.Fatal("Bandar did not report a listen address")
 	return ""
+}
+
+func startBandar(t *testing.T, dir, repositories string) string {
+	t.Helper()
+	bin := filepath.Join(dir, "bandar")
+	build := exec.Command("go", "build", "-o", bin, "../../cmd/bandar")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	config := filepath.Join(dir, "bandar.yaml")
+	body := fmt.Sprintf("listen: 127.0.0.1:0\ndata: %q\nrepositories:\n%s", filepath.Join(dir, "data"), repositories)
+	write(t, config, body)
+	command := exec.Command(bin, "serve", "-config", config)
+	command.Env = append(os.Environ(), "BANDAR_LISTEN=127.0.0.1:0", "BANDAR_DATA="+filepath.Join(dir, "data"))
+	stderr, err := command.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		command.Process.Signal(os.Interrupt)
+		if err := command.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	return listenAddress(t, stderr)
+}
+
+func aptClient(t *testing.T, dir, sourceLines string) func(...string) {
+	t.Helper()
+	state := filepath.Join(dir, "apt")
+	for _, sub := range []string{"lists/partial", "cache/archives/partial", "empty"} {
+		if err := os.MkdirAll(filepath.Join(state, sub), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sources := filepath.Join(state, "sources.list")
+	write(t, sources, sourceLines)
+	status := filepath.Join(state, "status")
+	write(t, status, "")
+	args := []string{"-o", "Dir::Etc::sourcelist=" + sources, "-o", "Dir::Etc::sourceparts=" + filepath.Join(state, "empty"), "-o", "Dir::State::lists=" + filepath.Join(state, "lists"), "-o", "Dir::State::status=" + status, "-o", "Dir::Cache=" + filepath.Join(state, "cache"), "-o", "APT::Architecture=amd64", "-o", "Acquire::Languages=none", "-o", "Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false", "-o", "APT::Update::Error-Mode=any", "-o", "Acquire::Retries=0", "-o", "Acquire::http::Timeout=180"}
+	settings := filepath.Join(state, "apt.conf")
+	write(t, settings, fmt.Sprintf("Dir::Etc::Parts %q;\nDir::Etc::main \"/dev/null\";\nAcquire::http::Proxy \"DIRECT\";\n", filepath.Join(state, "empty")))
+	return func(action ...string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "apt-get", append(append([]string{}, args...), action...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "APT_CONFIG="+settings)
+		if data, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("apt %v: %v\n%s", action, err, data)
+		}
+	}
 }

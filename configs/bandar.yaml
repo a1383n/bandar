@@ -1,17 +1,31 @@
+# Standalone defaults. Docker Compose overrides both values inside the container.
 listen: "127.0.0.1:8080"
 data: "./data"
-max_artifact_bytes: 1073741824
-max_storage_bytes: 21474836480
-downloads: 8
-transfer_timeout: 5m
-gc_interval: 1h
-negative_ttl: 30s
-retention: 720h
+
+logging:
+  format: json                    # json or text
+  level: info                     # debug, info, warn, or error
+
+proxy:
+  url: ""                         # Direct by default. Example: socks5://proxy:1080
+  exclude_domains: []             # Exact domains and subdomains, e.g. ["archive.ubuntu.com"]
+
+max_artifact_bytes: 1073741824     # 1 GiB per upstream artifact
+max_storage_bytes: 21474836480    # 20 GiB for stored blobs and staging
+downloads: 8                     # Maximum concurrent upstream fills
+transfer_timeout: 5m             # Deadline for a shared upstream fill
+negative_ttl: 30s                # Maximum time to cache an upstream 404 (0 disables)
+gc_interval: 1h                  # Interval between garbage collection attempts
+retention: 720h                  # Keep expired entries for 30 days outside storage pressure
+
 repositories:
-  - name: ubuntu
+  - name: ubuntu                  # Route: /repositories/ubuntu/
     type: apt
     upstream: https://archive.ubuntu.com/ubuntu
-    metadata_ttl: 5m
+    metadata_ttl: 5m               # Maximum HTTP freshness for Release files and indexes
+    allow_private: false          # Enable only for an explicitly trusted private origin
+    keyring: ""                   # Optional path to a binary archive keyring for gpgv
+    require_valid_until: false    # Require the field when true. Expired metadata is always rejected.
   - name: ubuntu-security
     type: apt
     upstream: https://security.ubuntu.com/ubuntu

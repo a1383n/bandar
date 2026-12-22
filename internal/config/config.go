@@ -25,7 +25,19 @@ type Repository struct {
 	AllowPrivate      bool          `yaml:"allow_private"`
 }
 
+type Proxy struct {
+	URL            string   `yaml:"url"`
+	ExcludeDomains []string `yaml:"exclude_domains"`
+}
+
+type Logging struct {
+	Format string `yaml:"format"`
+	Level  string `yaml:"level"`
+}
+
 type Config struct {
+	Logging          Logging       `yaml:"logging"`
+	Proxy            Proxy         `yaml:"proxy"`
 	NegativeTTL      time.Duration `yaml:"negative_ttl"`
 	GCInterval       time.Duration `yaml:"gc_interval"`
 	Retention        time.Duration `yaml:"retention"`
@@ -41,7 +53,7 @@ type Config struct {
 var repoName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func Load(path string) (Config, error) {
-	c := Config{Listen: "127.0.0.1:8080", Data: "./data", MaxArtifactBytes: 1 << 30, MaxStorageBytes: 20 << 30, Downloads: 8, NegativeTTL: 30 * time.Second, TransferTimeout: 5 * time.Minute, GCInterval: time.Hour, Retention: 30 * 24 * time.Hour}
+	c := Config{Logging: Logging{Format: "json", Level: "info"}, Listen: "127.0.0.1:8080", Data: "./data", MaxArtifactBytes: 1 << 30, MaxStorageBytes: 20 << 30, Downloads: 8, NegativeTTL: 30 * time.Second, TransferTimeout: 5 * time.Minute, GCInterval: time.Hour, Retention: 30 * 24 * time.Hour}
 	f, err := os.Open(path)
 	if err != nil {
 		return c, err
@@ -67,6 +79,36 @@ func Load(path string) (Config, error) {
 	}
 	if value, ok := os.LookupEnv("BANDAR_DATA"); ok {
 		c.Data = value
+	}
+	if value, ok := os.LookupEnv("BANDAR_PROXY_URL"); ok {
+		c.Proxy.URL = value
+	}
+	if value, ok := os.LookupEnv("BANDAR_PROXY_EXCLUDE_DOMAINS"); ok {
+		c.Proxy.ExcludeDomains = nil
+		if strings.TrimSpace(value) != "" {
+			c.Proxy.ExcludeDomains = strings.Split(value, ",")
+		}
+	}
+	if value, ok := os.LookupEnv("BANDAR_LOG_FORMAT"); ok {
+		c.Logging.Format = value
+	}
+	if value, ok := os.LookupEnv("BANDAR_LOG_LEVEL"); ok {
+		c.Logging.Level = value
+	}
+	c.Logging.Format = strings.ToLower(strings.TrimSpace(c.Logging.Format))
+	c.Logging.Level = strings.ToLower(strings.TrimSpace(c.Logging.Level))
+	switch c.Logging.Format {
+	case "json", "text":
+	default:
+		return c, errors.New("logging format must be json or text")
+	}
+	switch c.Logging.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		return c, errors.New("logging level must be debug, info, warn or error")
+	}
+	if err := c.Proxy.validate(); err != nil {
+		return c, err
 	}
 	if strings.TrimSpace(c.Listen) == "" || strings.TrimSpace(c.Data) == "" || c.MaxArtifactBytes < 1 || c.MaxArtifactBytes >= 1<<50 || c.MaxStorageBytes < c.MaxArtifactBytes || c.Downloads < 1 || c.Downloads > 128 || c.TransferTimeout <= 0 || c.TransferTimeout > 24*time.Hour || c.GCInterval < time.Second || c.Retention < time.Second || c.NegativeTTL < 0 || c.NegativeTTL > time.Hour {
 		return c, errors.New("invalid server or storage limits")
@@ -100,4 +142,39 @@ func Load(path string) (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+var domainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func (p *Proxy) validate() error {
+	if p.URL != "" {
+		u, err := url.Parse(p.URL)
+		if err != nil || u.Hostname() == "" || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+			return errors.New("invalid outbound proxy URL")
+		}
+		switch u.Scheme {
+		case "http", "https", "socks5", "socks5h":
+		default:
+			return errors.New("outbound proxy scheme must be http, https, socks5 or socks5h")
+		}
+		if u.Port() != "" {
+			port, err := strconv.ParseUint(u.Port(), 10, 16)
+			if err != nil || port == 0 {
+				return errors.New("invalid outbound proxy port")
+			}
+		}
+	}
+	for i, value := range p.ExcludeDomains {
+		domain := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)), "*."), "."), ".")
+		if len(domain) > 253 {
+			return fmt.Errorf("invalid proxy exclusion at index %d", i)
+		}
+		for label := range strings.SplitSeq(domain, ".") {
+			if !domainLabel.MatchString(label) {
+				return fmt.Errorf("invalid proxy exclusion at index %d", i)
+			}
+		}
+		p.ExcludeDomains[i] = domain
+	}
+	return nil
 }

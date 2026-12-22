@@ -27,7 +27,12 @@ type Handler struct {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	defer func() { h.Requests.Add(1); h.DurationNanos.Add(uint64(time.Since(start))) }()
+	defer func() {
+		elapsed := time.Since(start)
+		h.Requests.Add(1)
+		h.DurationNanos.Add(uint64(elapsed))
+		slog.DebugContext(r.Context(), "HTTP request completed", "duration_ms", float64(elapsed)/float64(time.Millisecond))
+	}()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

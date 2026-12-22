@@ -9,24 +9,27 @@ negative caching, and shared blob retention. The local APT client test exercises
 signed metadata, update, package download, and repeat download with the origin
 offline. The binary reports `0.1.0-dev`.
 
+Optional HTTP, HTTPS and SOCKS5 outbound proxy routing is configurable through
+YAML or environment variables. Domain exclusions retain direct dialing.
+Logs default to JSON at info level. YAML and environment settings can select
+text output and debug, info, warn, or error verbosity.
+
 ## Release gaps
 
 - Signed Release and selected canonical index verification are implemented with
   a configured binary keyring and `gpgv`. The client still verifies package
   checksums. There is no package-to-index catalog, full PDiff chain validation,
-  or client session snapshot across mutable paths. Live Ubuntu and Debian
-  compatibility and mirror-rollover coverage need separate verification.
+  or client session snapshot across mutable paths. The live smoke checks passed;
+  an actual mirror rollover still needs observation.
 - Unclassified resources use a size-limited bypass and require a known upstream length.
-  Authenticated origins, outbound proxies, and background revalidation are
+  Authenticated origins and background revalidation are
   outside the supported configuration.
 - Sweeps require quiescence. Sustained activity can defer GC. The capacity
   limit covers blobs and staged writes. SQLite files and verifier scratch
   files are outside that accounting. Crash and disk-full fault injection,
   schema upgrade from v1, and busy-service GC need broader tests.
-- Docker deployment and multi-platform image workflow are unverified on this
-  host because the Docker mirror timed out downloading a pinned builder layer.
-  The vulnerability checker built, but its advisory endpoint returned HTTP 403.
-  No image or release has been published.
+- The multi-platform image workflow is unverified here. The public Go
+  vulnerability database endpoint returned HTTP 403 in this environment.
 
 ## Latest verification
 
@@ -34,7 +37,36 @@ Formatting, vet, unit and integration tests, and race detection passed. The
 integration suite exercised 52.2% of statements across internal packages under
 the coverage command. The separately enabled APT end-to-end test passed.
 CGO-disabled Linux amd64 and arm64 builds succeeded. The amd64 CLI validated
-the example config, and Docker Compose validated its configuration.
+the example config. Docker Compose started the service as UID 65532 and
+reported it healthy on port 8088. The image contained the CA bundle
+and gpgv, and Docker reported a size of 32.9 MB.
+
+## Security update
+
+Go 1.26.12 addresses the standard-library advisories reported for Go 1.26.8.
+The module minimum, CI toolchain selection and pinned Docker builder use
+Go 1.26.12. The remaining module-level Windows advisory GO-2026-5024 was
+addressed by updating golang.org/x/sys to v0.44.0.
+
+Vet, race tests and the local APT end-to-end tests passed on the updated
+versions. The govulncheck source scan found no vulnerabilities using a local
+index of 4,999 OSV entries from the Go advisory repository at `f764e30`.
+The CI scan still uses the public advisory endpoint.
+
+## Live APT verification
+
+The [live APT procedure](LIVE_APT.md) passed for Ubuntu noble/noble-updates
+through archive.ubuntu.com and Debian trixie/trixie-updates through the OVH
+Debian mirror. In both cases APT verified metadata, downloaded hello, and
+downloaded identical bytes on a cache hit without another upstream request.
+A subsequent update contacted upstream with unchanged updates metadata.
+The default Debian CDN stalled in this environment and the test was retried
+against alternate mirrors.
+
+The deterministic signed fixture test passed with two Release generations
+and a revised Packages index. APT accepted the changed signed bytes, fetched
+the revised index, and downloaded the package. Live mirror rollover has not
+yet been observed.
 
 ## Measurements
 
@@ -56,6 +88,5 @@ open. These measurements do not establish production throughput or image size.
 
 ## Next release task
 
-Verify real archive compatibility and add repeatable failure and rollover tests.
-Run image and vulnerability checks from a network that can reach their
-registries, then evaluate the SQLite runtime against memory and throughput goals.
+Observe a live mirror rollover and expand storage failure tests.
+Run the multi-platform image build and vulnerability checks, then evaluate the SQLite runtime against memory and throughput goals.

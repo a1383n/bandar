@@ -14,7 +14,10 @@ have no concrete protocol or storage imports.
    Equivalent misses share a bounded fill and independent waiter cancellation.
 3. On a miss or expired entry, the shared transport fetches and revalidates.
    APT policy validates Release metadata and checksum commitments when available.
-   Upstream transport verifies TLS and controls redirection and destination IPs.
+   Upstream transport verifies TLS and controls redirects. Direct connections
+   use locally vetted destination IPs. An operator-configured outbound proxy
+   independently resolves and connects, so operators must enforce an
+   equivalent destination policy on the proxy.
 4. The filesystem store stages a bounded stream and computes local SHA-256.
    It verifies any expected digest and size before publishing via a hard link.
    The cache engine commits metadata only after the blob and directory entries

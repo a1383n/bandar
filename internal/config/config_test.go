@@ -39,3 +39,44 @@ func TestLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestProxyConfig(t *testing.T) {
+	for _, address := range []string{"http://localhost:3128", "https://localhost", "socks5://localhost:1080", "socks5h://localhost"} {
+		config := Proxy{URL: address, ExcludeDomains: []string{" .Example.org. ", "*.other.example"}}
+		if err := config.validate(); err != nil {
+			t.Fatal(err)
+		}
+		if config.ExcludeDomains[0] != "example.org" || config.ExcludeDomains[1] != "other.example" {
+			t.Fatalf("invalid normalized domains: %v", config.ExcludeDomains)
+		}
+	}
+	for _, proxy := range []Proxy{
+		{URL: "ftp://user:secret@localhost"},
+		{URL: "http://localhost:99999"},
+		{URL: "http://localhost/path"},
+		{ExcludeDomains: []string{"example.org:80"}},
+		{ExcludeDomains: []string{"*"}},
+	} {
+		if err := proxy.validate(); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("unexpected validation result %v", err)
+		}
+	}
+}
+
+func TestLoggingOverrides(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "bandar.yaml")
+	content := "logging:\n  format: json\n  level: info\nrepositories:\n  - name: test\n    type: apt\n    upstream: https://example.invalid\n"
+	if err := os.WriteFile(file, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BANDAR_LOG_FORMAT", "text")
+	t.Setenv("BANDAR_LOG_LEVEL", "WARN")
+	cfg, err := Load(file)
+	if err != nil || cfg.Logging != (Logging{Format: "text", Level: "warn"}) {
+		t.Fatalf("logging %+v: %v", cfg.Logging, err)
+	}
+	t.Setenv("BANDAR_LOG_LEVEL", "unknown")
+	if _, err = Load(file); err == nil {
+		t.Fatal("invalid logging level accepted")
+	}
+}

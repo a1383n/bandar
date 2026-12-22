@@ -73,6 +73,16 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(cfg.Logging.Level)); err != nil {
+		return err
+	}
+	options := &slog.HandlerOptions{Level: level}
+	var handler slog.Handler = slog.NewJSONHandler(os.Stderr, options)
+	if cfg.Logging.Format == "text" {
+		handler = slog.NewTextHandler(os.Stderr, options)
+	}
+	slog.SetDefault(slog.New(handler))
 	repositories, err := configureRepositories(cfg)
 	if err != nil {
 		return err
@@ -205,13 +215,21 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 }
 
 func configureRepositories(cfg config.Config) (map[string]cache.Repository, error) {
+	var proxy *url.URL
+	if cfg.Proxy.URL != "" {
+		var err error
+		proxy, err = url.Parse(cfg.Proxy.URL)
+		if err != nil {
+			return nil, errors.New("invalid outbound proxy URL")
+		}
+	}
 	repositories := make(map[string]cache.Repository, len(cfg.Repositories))
 	for _, repo := range cfg.Repositories {
 		origin, err := url.Parse(repo.Upstream)
 		if err != nil {
 			return nil, err
 		}
-		client := upstream.Client(repo.AllowPrivate, min(cfg.Downloads, 4))
+		client := upstream.ClientWithProxy(repo.AllowPrivate, min(cfg.Downloads, 4), proxy, cfg.Proxy.ExcludeDomains)
 		protocol := apt.Adapter{MetadataTTL: repo.MetadataTTL, RequireValidUntil: repo.RequireValidUntil}
 		var trust string
 		if repo.Keyring != "" {
