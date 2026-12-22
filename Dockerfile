@@ -14,7 +14,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${BANDAR_VERSION}" \
     -o /bandar ./cmd/bandar
 
-FROM alpine:3.23
+FROM alpine:3.25
 RUN apk add --no-cache --upgrade gpgv busybox busybox-binsh ssl_client libcrypto3 libssl3 zlib \
     && install -d -o 65532 -g 65532 -m 0700 /data
 
