@@ -135,7 +135,7 @@ func Load(path string) (Config, error) {
 	for i := range c.Repositories {
 		r := &c.Repositories[i]
 		packages := r.Type == "npm" || r.Type == "composer"
-		if !repoName.MatchString(r.Name) || seen[r.Name] || (!packages && r.Type != "apt" && r.Type != "docker") {
+		if !repoName.MatchString(r.Name) || seen[r.Name] || (!packages && r.Type != "apt" && r.Type != "docker" && r.Type != "alpine") {
 			return c, fmt.Errorf("invalid repository name or protocol at index %d", i)
 		}
 		seen[r.Name] = true
@@ -148,6 +148,9 @@ func Load(path string) (Config, error) {
 			if err != nil || n == 0 {
 				return c, fmt.Errorf("invalid upstream port at index %d", i)
 			}
+		}
+		if r.Type == "alpine" && (r.Keyring != "" || r.RequireValidUntil || r.StaleIfError != 0 || u.RawPath != "" || (u.Scheme != "https" && !r.AllowPrivate)) {
+			return c, fmt.Errorf("invalid Alpine origin or verification settings at index %d", i)
 		}
 		if r.PublicURL != "" {
 			p, err := url.Parse(r.PublicURL)

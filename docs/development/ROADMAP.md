@@ -29,6 +29,9 @@ for implemented behavior.
 
 ## Later work
 
+Extend [Alpine](../alpine.md) verification to native ARM64 and additional
+mirror configurations. Keep client signature verification enabled.
+
 Validate the [Docker proxy preview](plans/docker-proxy.md) against Docker Hub.
 Expand [npm and Composer preview](../registries.md) coverage with real project
 lockfile migrations and large dependency trees. Evaluate PyPI, Maven, Go Modules, NuGet, and RPM

@@ -1,5 +1,28 @@
 # Project status
 
+## Local beta 2 candidate
+
+The [pilot guide](PILOT.md) covers isolated deployment and rollback.
+[Local checks](plans/beta-2-pilot.md) include online vulnerability scans,
+seven upstream probes and a beta.1 upgrade rehearsal. Publication and
+long-running field validation remain pending.
+
+## Alpine preview
+
+The [implementation plan](plans/alpine.md), [trust boundary](../adr/0007-alpine.md)
+and [operator guide](../alpine.md) cover the optional path-based apk proxy.
+On Linux x86_64, Alpine 3.22 and 3.23 used the official main and community
+APKINDEX.tar.gz files and installed jq in two clean client roots. A separate
+network-isolated apk-tools 3 fixture exercised signed Packages.adb, a shared
+package download, a version upgrade, client rejection of corrupt bytes and
+recovery after targeted invalidation. The aarch64 path has synthetic coverage
+only. Server-side signature verification is outside the Alpine adapter.
+
+In a five-iteration linux/amd64 benchmark with a local origin and a discard
+writer, 64 KiB and 4 MiB package fills allocated about 121 KB per operation.
+Warm hits allocated about 42 KB per operation for both sizes. These are Go
+allocations, not peak resident memory or network throughput.
+
 ## npm and Composer preview
 
 The [implementation plan](plans/npm-composer.md), [link decision](../adr/0006-registry-links.md)

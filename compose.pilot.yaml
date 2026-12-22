@@ -1,0 +1,19 @@
+name: bandar-beta2-pilot
+services:
+  bandar:
+    image: bandar:0.1.0-beta.2-rc.1
+    pull_policy: never
+    ports:
+      - "127.0.0.1:18088:8080"
+    volumes:
+      - pilot-data:/data
+      - ./configs/pilot.yaml:/etc/bandar.yaml:ro
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    stop_grace_period: 20s
+    restart: unless-stopped
+volumes:
+  pilot-data:

@@ -26,20 +26,31 @@ func digest(s string) (core.Digest, error) {
 		return core.Digest{}, nil
 	}
 	var best core.Digest
+	var legacy bool
+	seen := make(map[string]string)
 	for _, token := range strings.Fields(s) {
 		alg, v, _ := strings.Cut(token, "-")
-		if alg != "sha512" && alg != "sha256" {
+		if alg != "sha512" && alg != "sha256" && alg != "sha1" {
 			continue
 		}
 		b, err := base64.StdEncoding.DecodeString(v)
-		if err != nil || alg == "sha512" && len(b) != 64 || alg == "sha256" && len(b) != 32 {
+		if err != nil || alg == "sha512" && len(b) != 64 || alg == "sha256" && len(b) != 32 || alg == "sha1" && len(b) != 20 {
 			return best, registry.Invalid
+		}
+		if prev, ok := seen[alg]; ok && prev != v {
+			return best, registry.Invalid
+		}
+		seen[alg] = v
+		// Preserve legacy fields for npm, without granting digest-based fallback.
+		if alg == "sha1" {
+			legacy = true
+			continue
 		}
 		if best.Algorithm == "" || alg == "sha512" {
 			best = core.Digest{Algorithm: alg, Value: hex.EncodeToString(b)}
 		}
 	}
-	if best.Algorithm == "" && !strings.HasPrefix(s, "sha1-") {
+	if best.Algorithm == "" && !legacy {
 		return best, registry.Invalid
 	}
 	return best, nil
@@ -58,6 +69,9 @@ func (Format) Rewrite(obj registry.Object, path, base string, link registry.Link
 			continue
 		}
 		integrity, _ := dist["integrity"].(string)
+		if _, present := dist["integrity"]; present && integrity == "" {
+			return registry.Invalid
+		}
 		d, err := digest(integrity)
 		if err != nil {
 			return err

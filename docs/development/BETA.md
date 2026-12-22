@@ -1,9 +1,14 @@
 # Beta candidate notes (unreleased)
 
 Since v0.1.0-beta.1 the development tree includes read-only public Docker
-registries, verified file recovery, optional refresh and cache administration,
-and expanded observability. Compose still binds to loopback by default. Set
-`BANDAR_BIND` explicitly for other interfaces.
+registries, public npm and Composer 2 proxies, Alpine repositories,
+verified file recovery, optional refresh and cache administration.
+The [local pilot](PILOT.md) uses 0.1.0-beta.2-rc.1 and binds to loopback.
+
+- Alpine preserves signed index and package bytes for apk verification.
+  Encoded responses are rejected. Keep apk signature checks enabled.
+- npm rejects malformed or contradictory integrity data. Test existing
+  lockfiles for direct upstream URLs before moving CI traffic.
 
 The expected next version is **v0.1.0-beta.2** if the current commits land
 on master with the existing release history. The automated image target
@@ -19,8 +24,8 @@ is Linux amd64. ARM64 remains under evaluation.
 
 ## Install and operate
 
-Follow the [preview guide](PROXY_PREVIEW.md) for an isolated installation.
-For a production-style deployment, start with [the sample](../../configs/preview.yaml),
+Follow the [pilot guide](PILOT.md) for an isolated installation.
+For a field trial, start with [the sample](../../configs/pilot.yaml),
 set a persistent private data directory such as /var/lib/bandar and use the
 actual registry hostname. Keep the listener on loopback behind TLS. Replace
 example origins with approved ones. Mount distribution keyrings read-only
@@ -54,5 +59,5 @@ or archive verification to troubleshoot.
 
 ## Release gate
 
-[Short run evidence](plans/beta-check.md). Pushes to dev may publish a dev
+[Pilot evidence](plans/beta-2-pilot.md). Pushes to dev may publish a dev
 image. Master pushes can publish a beta. Neither is part of this local check.

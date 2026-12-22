@@ -19,6 +19,7 @@ import (
 	"github.com/a1383n/bandar/internal/cache"
 	"github.com/a1383n/bandar/internal/config"
 	"github.com/a1383n/bandar/internal/gateway"
+	"github.com/a1383n/bandar/internal/protocols/alpine"
 	"github.com/a1383n/bandar/internal/protocols/apt"
 	"github.com/a1383n/bandar/internal/protocols/composer"
 	"github.com/a1383n/bandar/internal/protocols/npm"
@@ -263,6 +264,11 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 		identity := fmt.Sprintf("%s %s keyring=%s expiry=%t private=%t ttl=%s", repo.Name, origin.String(), trust, repo.RequireValidUntil, repo.AllowPrivate, repo.MetadataTTL)
 		metrics := new(cache.RepositoryMetrics)
 		var protocol cache.Protocol = aptPolicy
+		if repo.Type == "alpine" {
+			protocol = alpine.Adapter{MetadataTTL: repo.MetadataTTL}
+			client.Transport = alpine.Transport{RoundTripper: client.Transport}
+			identity = "alpine-v1 " + identity
+		}
 		if repo.Type == "npm" || repo.Type == "composer" {
 			var format registry.Format = npm.Format{}
 			client.Transport = registry.PublicTransport{RoundTripper: client.Transport}

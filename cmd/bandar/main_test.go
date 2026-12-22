@@ -11,6 +11,22 @@ import (
 	"github.com/a1383n/bandar/internal/config"
 )
 
+func TestAlpineIdentity(t *testing.T) {
+	cfg := config.Config{Downloads: 4, Repositories: []config.Repository{{Name: "one", Type: "alpine", Upstream: "https://example.org/alpine", MetadataTTL: time.Minute}, {Name: "two", Type: "alpine", Upstream: "https://example.org/alpine", MetadataTTL: time.Minute}}}
+	repos, err := configureRepositories(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repos["one"].Protocol.Name() != "alpine" || repos["one"].Identity == repos["two"].Identity {
+		t.Fatal("repository isolation")
+	}
+	cfg.Repositories[0].Type = "apt"
+	other, err := configureRepositories(cfg)
+	if err != nil || repos["one"].Identity == other["one"].Identity {
+		t.Fatal("protocol isolation", err)
+	}
+}
+
 func TestPrefetchSchedule(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

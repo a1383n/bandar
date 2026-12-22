@@ -4,7 +4,7 @@
 [![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Bandar is a lightweight, self-hosted cache for Debian and Ubuntu packages.**
+**Bandar is a lightweight, self-hosted cache for Debian, Ubuntu and Alpine Linux packages.**
 When several machines install the same package, Bandar downloads it on demand
 and serves subsequent requests from local storage while the entry is fresh.
 Preview support includes public Docker pulls and
@@ -88,6 +88,16 @@ the Bandar URL in the output. To revert, restore the backup and rerun the update
 > a reachable HTTPS endpoint behind a reverse proxy and restrict client access.
 > The proxy and metrics endpoints have no built-in client login.
 
+## Alpine Linux (preview)
+
+Merge the repository from [configs/alpine.yaml](configs/alpine.yaml) into
+your configuration and restart Bandar. Replace the Alpine mirror prefix in
+`/etc/apk/repositories` with `https://bandar.example.org/repositories/alpine`
+using your own hostname. Keep the existing branch and components.
+Run `apk update` and `apk add jq` with signature verification enabled.
+See the [Alpine guide](docs/alpine.md) for Docker builds, cache behavior
+and verification with real clients.
+
 ## Docker pull-through proxy (preview)
 
 In [configs/bandar.yaml](configs/bandar.yaml), add this entry under the existing
@@ -156,6 +166,7 @@ working directory.
 
 After editing YAML, run `docker compose restart bandar`. For environment
 changes, repeat your startup command with the same image selection.
+For an isolated beta trial, follow the [pilot guide](docs/development/PILOT.md).
 See the [preview guide](docs/development/PROXY_PREVIEW.md) for prefetch,
 digest fallback, management and multi-registry routing.
 
