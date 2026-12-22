@@ -1,101 +1,91 @@
 # Bandar (بندر)
 
-## Contents
+[![CI](https://github.com/a1383n/bandar/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/a1383n/bandar/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go&logoColor=white)](go.mod)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-- **Getting started**
-  - [Start Bandar with Docker Compose](#quick-start-with-docker)
-  - [Run a published beta image](#published-beta-images)
-- **Configuration and operations**
-  - [Configure Docker Hub](#docker-pull-through-proxy-preview)
-  - [Complete configuration example](#complete-configuration-example)
-  - [Deployment settings](#configuration-and-deployment)
-    - [Logging](#logging)
-    - [Outbound proxy](#outbound-proxy)
-  - [Cache and trust](#cache-and-trust)
-- **Development**
-  - [Build from source](#build-from-source)
-  - [Run development checks](#development)
+**Bandar is a lightweight, self-hosted cache for Debian and Ubuntu packages.**
+When several machines install the same package, Bandar downloads it on demand
+and serves subsequent requests from local storage while the entry is fresh.
+You can also enable public Docker image pulls in preview.
 
-**Your packages. Closer to home.**
+[Quick start](#quick-start) · [APT clients](#configure-apt-clients) · [Docker pulls](#docker-pull-through-proxy-preview) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing)
 
-Bandar is a Linux-first pull-through proxy for APT and public Docker images.
-See the [development build guide](docs/development/PROXY_PREVIEW.md) for local tests, multi-registry routing, cache controls and the dashboard.
-It uses Go's HTTP stack, a local SHA-256 blob store, and a SQLite WAL index.
-The command wires APT and optional Docker proxy adapters into protocol-independent cache
-orchestration. See the [architecture overview](docs/architecture/overview.md).
+- **Shared downloads** let concurrent clients reuse one upstream fetch.
+- **Bounded storage** combines a local SHA-256 blob store, a SQLite index and automatic garbage collection.
+- **APT compatibility** preserves signed metadata and supports optional server-side verification with `gpgv`.
 
-Open `/` to see the service name, purpose and running binary version. Online means the HTTP server responded. It does not check upstream availability.
+Bandar runs as a single Go binary on Linux. It caches requested content, so
+a new installation needs upstream access. See the [architecture](docs/architecture/overview.md)
+and [current limitations](docs/development/STATUS.md) before deploying.
 
-## Quick start with Docker
+## Quick start
 
-Run these commands in order in a POSIX shell with Docker Compose and `curl`.
-They download the current files from `dev` and run the published `dev` image
-for Linux amd64.
+Use a POSIX shell with Git, Docker Compose v2 with `--wait` support, and curl.
+This builds the development branch locally and starts Bandar on loopback.
 
 ```sh
-mkdir bandar && cd bandar && mkdir configs
-
-curl -fsSL https://raw.githubusercontent.com/a1383n/bandar/dev/configs/bandar.yaml -o configs/bandar.yaml
-
-curl -fsSL https://raw.githubusercontent.com/a1383n/bandar/dev/compose.yaml -o compose.yaml
-
-docker compose up -d
-```
-
-If the download URLs return `404` and you have repository access, run these
-commands with GitHub CLI from the same directory in place of the two downloads.
-
-```sh
-gh auth login
-
-gh api -H 'Accept: application/vnd.github.raw+json' 'repos/a1383n/bandar/contents/configs/bandar.yaml?ref=dev' > configs/bandar.yaml
-
-gh api -H 'Accept: application/vnd.github.raw+json' 'repos/a1383n/bandar/contents/compose.yaml?ref=dev' > compose.yaml
-```
-
-Check that Bandar is ready.
-
-```sh
-docker compose ps
-curl -fsS http://127.0.0.1:8088/readyz
-```
-
-Follow the service logs or stop the Compose stack with these commands.
-
-```sh
-docker compose logs -f bandar
-docker compose down
-```
-
-Compose runs Bandar in the background. The service binds to host loopback
-on port 8088. To choose
-another host port, set `BANDAR_PORT` and use that port in your APT URLs.
-For LAN access, set `BANDAR_BIND` to the host interface address and restrict
-access at the firewall. The public proxy and metrics endpoints have no client
-login.
-The image runs as UID/GID 65532 and includes CA certificates and `gpgv`.
-The named volume preserves cache data across container replacement. To build
-and run from a source checkout, run this from the repository root.
-
-```sh
+git clone --branch dev https://github.com/a1383n/bandar.git
+cd bandar
 BANDAR_IMAGE=bandar:local docker compose up --build --wait
 ```
 
-Compose mounts [configs/bandar.yaml](configs/bandar.yaml) read-only. To apply
-YAML edits, run `docker compose restart bandar`. For environment changes,
-rerun the startup command to recreate the service as needed.
-
-## Published beta images
-
-After the first successful release workflow, GitHub Packages contains the
-Linux amd64 beta image. Use an exact release tag to run a published image:
+Open [the service page](http://127.0.0.1:8088/) to see the running version.
+To test the entire path through the proxy, fetch Debian metadata twice.
 
 ```sh
-docker pull ghcr.io/a1383n/bandar:0.1.0-beta.1
+url=http://127.0.0.1:8088/repositories/debian/dists/stable/InRelease
+curl -fsS "$url" -o /dev/null
+curl -fsS "$url" -o /dev/null
+docker compose logs --tail 10 bandar
 ```
 
-See the [release workflow guide](docs/development/RELEASES.md) for release
-rules and how to run the image with Compose.
+On an empty cache, look for two HTTP 200 records with `"cache_result":"miss"`
+followed by `"cache_result":"hit"`. The second request used the local copy.
+
+<details>
+<summary>Use a published container image</summary>
+
+From the checkout, run `docker compose up --wait` to use the default
+`ghcr.io/a1383n/bandar:dev` image. For a reproducible deployment, set
+`BANDAR_IMAGE` to an available versioned image from
+[GitHub Packages](https://github.com/a1383n/bandar/pkgs/container/bandar).
+Keep the Compose file and configuration aligned with the selected version.
+See the [release guide](docs/development/RELEASES.md).
+
+</details>
+
+## Configure APT clients
+
+Back up the active source file in `/etc/apt/sources.list` or
+`/etc/apt/sources.list.d/`. Replace only the matching archive URL in
+`URIs:` or the legacy `deb` line. Keep the existing suites, components,
+architectures and signing keys. Leave unmatched sources unchanged.
+
+| Archive | Replacement URL on the Compose host |
+| --- | --- |
+| `archive.ubuntu.com/ubuntu` | `http://127.0.0.1:8088/repositories/ubuntu/` |
+| `security.ubuntu.com/ubuntu` | `http://127.0.0.1:8088/repositories/ubuntu-security/` |
+| `deb.debian.org/debian` | `http://127.0.0.1:8088/repositories/debian/` |
+
+For example, a Debian Bookworm entry in a `.sources` file might look like this.
+
+```text
+Types: deb
+URIs: http://127.0.0.1:8088/repositories/debian/
+Suites: bookworm bookworm-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+```
+
+The sample configuration has no Debian Security route. Keep that source
+pointing to its original archive. Run `sudo apt-get update` and check for
+the Bandar URL in the output. To revert, restore the backup and rerun the update.
+
+> **Network access**
+> Loopback works only on the host running Bandar. For other machines, use
+> a reachable HTTPS endpoint behind a reverse proxy and restrict client access.
+> The proxy and metrics endpoints have no built-in client login.
 
 ## Docker pull-through proxy (preview)
 
@@ -112,6 +102,7 @@ If Bandar is already running, reload the configuration.
 
 ```sh
 docker compose restart bandar
+docker pull 127.0.0.1:8088/library/alpine:latest
 ```
 
 Use a TLS reverse proxy for remote clients. Anyone with access can pull
@@ -129,74 +120,32 @@ can shorten both. A cold HEAD fetches the complete object. Manifests are
 limited to 2 MiB and layers must fit the artifact and transfer limits.
 Push, delete, tag listing and private images are unsupported.
 
-## Complete configuration example
+## Configuration
 
-The ready-to-use [configs/bandar.yaml](configs/bandar.yaml) is mounted by
-Compose and enables direct access to Ubuntu, Ubuntu Security, and Debian.
-It is also a starting point for standalone use. Compose sets the container
-listener to `0.0.0.0:8080` and data path to `/data` through environment
-variables. The host port remains `8088` unless you set `BANDAR_PORT`.
+Compose mounts [configs/bandar.yaml](configs/bandar.yaml) read-only.
+The file contains the full default configuration with comments.
+Unknown fields and invalid limits are rejected.
 
-```yaml
-# Standalone defaults. Docker Compose overrides both values inside the container.
-listen: "127.0.0.1:8080"
-data: "./data"
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `BANDAR_BIND` / `BANDAR_PORT` | `127.0.0.1` / `8088` | Compose host interface and port |
+| `listen` / `data` | `127.0.0.1:8080` / `./data` | Standalone listener and storage directory |
+| `max_artifact_bytes` | 1 GiB | Maximum size of one artifact |
+| `max_storage_bytes` | 20 GiB | Blob and staging budget |
+| `downloads` / `transfer_timeout` | 8 / 5m | Concurrent downloads and deadline per shared download |
+| `negative_ttl` | 30s | Maximum time to cache a 404. Set to zero to disable |
+| `gc_interval` / `retention` | 1h / 720h | Cleanup interval and expired entry retention outside storage pressure |
+| `metadata_ttl` | 5m, Ubuntu Security 1m | Freshness cap in the sample APT repositories |
 
-logging:
-  format: json                    # json or text
-  level: info                     # debug, info, warn, or error
-  access: true                    # Enable per-request access logs at info level
+The image sets `BANDAR_LISTEN=0.0.0.0:8080` and `BANDAR_DATA=/data`.
+These override YAML inside the container. A named volume keeps cached data
+across container replacements. Standalone relative paths resolve from the
+working directory.
 
-proxy:
-  url: ""                         # Direct by default. Example: socks5://proxy:1080
-  exclude_domains: []             # Exact domains and subdomains, e.g. ["archive.ubuntu.com"]
-
-max_artifact_bytes: 1073741824     # 1 GiB per upstream artifact
-max_storage_bytes: 21474836480    # 20 GiB for stored blobs and staging
-downloads: 8                     # Maximum concurrent upstream fills
-transfer_timeout: 5m             # Deadline for a shared upstream fill
-negative_ttl: 30s                # Maximum time to cache an upstream 404 (0 disables)
-gc_interval: 1h                  # Interval between garbage collection attempts
-retention: 720h                  # Keep expired entries for 30 days outside storage pressure
-
-repositories:
-  - name: ubuntu                  # Route: /repositories/ubuntu/
-    type: apt
-    upstream: https://archive.ubuntu.com/ubuntu
-    metadata_ttl: 5m               # Maximum HTTP freshness for Release files and indexes
-    allow_private: false          # Enable only for an explicitly trusted private origin
-    keyring: ""                   # Optional path to a binary archive keyring for gpgv
-    require_valid_until: false    # Require the field when true. Expired metadata is always rejected.
-  - name: ubuntu-security
-    type: apt
-    upstream: https://security.ubuntu.com/ubuntu
-    metadata_ttl: 1m
-  - name: debian
-    type: apt
-    upstream: https://deb.debian.org/debian
-    metadata_ttl: 5m
-```
-
-The first repository shows every repository field. Later entries use the same
-defaults for omitted fields. An empty keyring leaves archive authentication to
-APT. To enable server-side verification, mount the archive keyring read-only
-and set `keyring` to its path inside the container.
-
-To try proxy routing, use an address reachable from Bandar and specify any
-domains that should connect directly:
-
-```yaml
-proxy:
-  url: "http://proxy:3128"  # Or socks5://proxy:1080
-  exclude_domains: ["archive.ubuntu.com"]
-```
-
-## Configuration and deployment
-
-[Example YAML](configs/bandar.yaml) uses defaults for a local service.
-Unknown YAML fields and invalid limits are rejected. Defaults apply first,
-YAML overrides them, and `BANDAR_LISTEN` and `BANDAR_DATA` override their
-matching settings. File paths are relative to the process working directory.
+After editing YAML, run `docker compose restart bandar`. For environment
+changes, repeat your startup command with the same image selection.
+See the [preview guide](docs/development/PROXY_PREVIEW.md) for prefetch,
+digest fallback, management and multi-registry routing.
 
 ### Logging
 
@@ -206,7 +155,7 @@ Bandar writes logs to stderr. Set `logging.format` to `json` or `text` and
 environment overrides to Bandar.
 
 ```sh
-BANDAR_LOG_FORMAT=text BANDAR_LOG_LEVEL=debug docker compose up --wait
+BANDAR_IMAGE=bandar:local BANDAR_LOG_FORMAT=text BANDAR_LOG_LEVEL=debug docker compose up --wait
 docker compose logs -f bandar
 ```
 
@@ -253,7 +202,7 @@ under operator control and use a local filesystem with hard links and file sync.
 
 Bandar preserves signed bytes and verifies by-hash payloads. In transparent
 mode APT authenticates the archive and verifies indexes and packages. With a
-keyring, Bandar additionally verifies InRelease and detached Release signatures
+configured `keyring`, Bandar additionally verifies InRelease and detached Release signatures
 and checks supported canonical indexes against the authenticated SHA-256 or
 SHA-512 record and size. A local SHA-256 blob ID does not imply upstream
 authentication. Pool downloads rely on APT for signed package-checksum validation.
@@ -270,25 +219,53 @@ process owns a data directory. Startup and idle sweeps reclaim unreferenced
 content. Sustained traffic can defer GC, and storage saturation fails new fills
 until resources are available. See [current limitations](docs/development/STATUS.md).
 
+## Monitoring
+
+Use `/healthz` and `/readyz` for service probes. A successful probe does
+not guarantee upstream connectivity. Scrape `/metrics` for Prometheus
+counters and gauges. See the [Grafana and Prometheus setup](monitoring/README.md).
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Port 8088 is busy | Prefix the startup command with `BANDAR_PORT=8089` and update client URLs. |
+| APT gets a 404 | Match the repository name and suite to the configured upstream. Check for a duplicated `/ubuntu` or `/debian` suffix. |
+| APT reports a signature or expiry error | Check the system clock, archive keyring and upstream metadata. Keep signature and expiry checks enabled. |
+| Downloads fail after the cache fills | Check free space, write permissions, artifact size and the storage budget. Inspect service logs for the failing limit. |
+| A container cannot reach an outbound proxy | Use a hostname reachable from the container. Loopback inside the container refers to Bandar itself. |
+
 ## Build from source
 
-With Go 1.26.12 installed, run `make build` then
-`./bin/bandar serve -config configs/bandar.yaml`. The source configuration
-listens on port 8080. Install `gpgv` when using server-side verification.
-
-## Development
+On Linux with GNU Make and Go 1.26.12, run the following from the repository root.
+Install `gpgv` for server-side APT verification.
 
 ```sh
-make check
-make integration
-make e2e
-make benchmark
+make build
+./bin/bandar serve -config configs/bandar.yaml
 ```
 
-The opt-in end-to-end test uses `apt-get`, `gpgv`, and a local signed fixture.
-The default test suite uses local fixtures. See [live APT verification](docs/development/LIVE_APT.md) for the opt-in Ubuntu and Debian check. See the [roadmap](docs/development/ROADMAP.md)
-for release criteria and future protocol work. Metrics are exposed at
-`/metrics` with HTTP, cache, repository, upstream, storage and process metrics.
-See [Grafana dashboard and Prometheus setup](monitoring/README.md).
+Use port **8080** in the client examples for this standalone configuration.
 
-Licensed under [Apache-2.0](LICENSE).
+## Contributing
+
+Start with the [contribution guide](CONTRIBUTING.md) and [roadmap](docs/development/ROADMAP.md).
+Run the checks relevant to your change.
+
+| Command | Coverage |
+| --- | --- |
+| `make check` | Formatting, vet, tests and race detection |
+| `make integration` | Integration tests without Go test caching |
+| `make e2e` | Local signed APT fixture with `apt-get` and `gpgv` |
+| `make benchmark` | Integration benchmarks with allocation statistics |
+
+The default tests use local fixtures. [Live APT verification](docs/development/LIVE_APT.md)
+is opt-in. See the [changelog](CHANGELOG.md) for release history.
+
+## Security
+
+Follow the [security policy](SECURITY.md) to report a vulnerability privately.
+
+## License
+
+Bandar is licensed under the [Apache License 2.0](LICENSE).
