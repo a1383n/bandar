@@ -17,7 +17,7 @@ jobs:
           done
           (cd dist && sha256sum bandar-linux-* > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - run: docker buildx build --platform linux/amd64,linux/arm64 --output type=oci,dest=/tmp/bandar-image.tar .
   arm64-smoke:
     runs-on: ubuntu-24.04-arm
