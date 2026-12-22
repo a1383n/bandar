@@ -11,7 +11,6 @@ import (
 	"github.com/a1383n/bandar/internal/core"
 	"github.com/a1383n/bandar/internal/telemetry"
 	_ "github.com/ncruces/go-sqlite3/driver"
-	_ "github.com/ncruces/go-sqlite3/embed"
 )
 
 type Store struct{ db *sql.DB }
