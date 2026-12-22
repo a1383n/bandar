@@ -1,5 +1,21 @@
 # Project status
 
+## npm and Composer preview
+
+The [implementation plan](plans/npm-composer.md), [link decision](../adr/0006-registry-links.md)
+and [operator guide](../registries.md) cover the public registry adapters.
+Opt-in fixture installs and lockfile replays passed with npm 12.0.2, Yarn
+Classic 1.22.22, pnpm 12.4.2, Bun 1.5.0 and Composer 2.10.1. The fixture
+also exercised npm view/search/update and Composer show/search/update.
+Linux amd64 live requests through Bandar returned miss then hit for
+is-number 7.0.0 and psr/log archives. Both search APIs and scoped npm
+metadata for @types/lodash returned HTTP 200.
+
+Integration checks cover concurrent downloads, wrong SHA-512, path and host
+rendering, stale digest fallback, and refusal of stale metadata. The fixture
+uses synthetic packages. Full project migrations, isolated network enforcement,
+long-running load and memory profiling remain open. No release was published.
+
 The [contribution guide](../../CONTRIBUTING.md), [support guide](../../SUPPORT.md)
 and [security policy](../../SECURITY.md) cover public participation.
 GitHub issue forms, a pull request template and weekly Dependabot checks

@@ -18,6 +18,20 @@ import (
 	"github.com/a1383n/bandar/internal/core"
 )
 
+const registryLimit = 16 << 20
+
+type packageRegistry interface {
+	Target(string, func(string) ([]byte, error)) (*url.URL, error)
+	SearchURL(string) (*url.URL, error)
+}
+
+func metadataLimit(repo Repository) int64 {
+	if _, ok := repo.Protocol.(packageRegistry); ok {
+		return registryLimit
+	}
+	return 2 << 20
+}
+
 type Blobs interface {
 	PutSized(context.Context, io.Reader, *core.Digest, int64) (core.Blob, error)
 	Open(context.Context, core.Digest) (io.ReadCloser, error)
@@ -35,6 +49,7 @@ type responseVerifier interface {
 }
 
 type Repository struct {
+	PublicURL    string
 	Host         string
 	StaleIfError time.Duration
 	Metrics      *RepositoryMetrics
@@ -207,6 +222,22 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	u := *repo.Origin
 	u.Path = strings.TrimSuffix(u.Path, "/") + "/" + key.Path
 	u.RawPath = ""
+	if a, ok := repo.Protocol.(packageRegistry); ok {
+		target, err := a.Target(key.Path, func(path string) ([]byte, error) {
+			k := core.CacheKey{Repository: repo.Identity, Path: path}
+			if item, e1 := e.metadata.Get(ctx, k); e1 == nil && item.Status == 200 && time.Now().Before(item.ExpireAt) {
+				if f, e2 := e.Open(ctx, item); e2 == nil {
+					defer f.Close()
+					return io.ReadAll(io.LimitReader(f, registryLimit+1))
+				}
+			}
+			return peer(path)
+		})
+		if err != nil {
+			return old, err
+		}
+		u = *target
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return old, err
@@ -295,12 +326,12 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	}
 	var source io.Reader = response.Body
 	if repo.Protocol.Metadata(key.Path) {
-		const limit = 2 << 20
+		limit := metadataLimit(repo)
 		body, err := io.ReadAll(io.LimitReader(source, limit+1))
 		if err != nil {
 			return old, err
 		}
-		if len(body) > limit {
+		if int64(len(body)) > limit {
 			return old, errors.New("repository metadata exceeds size limit")
 		}
 		if entry.ContentEncoding != "" && entry.ContentEncoding != "identity" {
@@ -409,6 +440,9 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 	req.Header.Set("Accept-Encoding", "identity")
 	response, err := e.do(repo, req)
 	if err != nil {
+		if _, ok := repo.Protocol.(packageRegistry); ok && transientNetwork(err) {
+			return nil, errUnavailable
+		}
 		return nil, errors.New("cannot fetch detached signature pair")
 	}
 	defer response.Body.Close()
@@ -425,9 +459,9 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 	if _, err = freshness(response.Header, 0); err != nil {
 		return nil, err
 	}
-	const limit = 2 << 20
+	limit := metadataLimit(repo)
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil || len(body) > limit {
+	if err != nil || int64(len(body)) > limit {
 		return nil, errors.New("invalid detached signature pair size")
 	}
 	return body, nil
@@ -515,6 +549,14 @@ func (e *Engine) Bypass(ctx context.Context, repo Repository, method, path strin
 	u := *repo.Origin
 	u.Path = strings.TrimSuffix(u.Path, "/") + "/" + path
 	u.RawPath = ""
+	search, isSearch := repo.Protocol.(packageRegistry)
+	if isSearch {
+		target, e := search.SearchURL(path)
+		if e != nil {
+			return e
+		}
+		u = *target
+	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		return err
@@ -530,6 +572,17 @@ func (e *Engine) Bypass(ctx context.Context, repo Repository, method, path strin
 	}
 	if response.StatusCode == http.StatusNotFound {
 		return core.ErrNotFound
+	}
+	if isSearch && response.Header.Get("Content-Encoding") != "" && response.Header.Get("Content-Encoding") != "identity" {
+		return errors.New("invalid search encoding")
+	}
+	if isSearch && response.ContentLength < 0 {
+		buf, err := io.ReadAll(io.LimitReader(response.Body, min(maxBytes, 2<<20)+1))
+		if err != nil || int64(len(buf)) > min(maxBytes, 2<<20) {
+			return errors.New("invalid search size")
+		}
+		response.Body = io.NopCloser(bytes.NewReader(buf))
+		response.ContentLength = int64(len(buf))
 	}
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Range") != "" ||
 		response.ContentLength < 0 || response.ContentLength > maxBytes {

@@ -20,7 +20,10 @@ import (
 	"github.com/a1383n/bandar/internal/config"
 	"github.com/a1383n/bandar/internal/gateway"
 	"github.com/a1383n/bandar/internal/protocols/apt"
+	"github.com/a1383n/bandar/internal/protocols/composer"
+	"github.com/a1383n/bandar/internal/protocols/npm"
 	"github.com/a1383n/bandar/internal/protocols/oci"
+	"github.com/a1383n/bandar/internal/protocols/registry"
 	"github.com/a1383n/bandar/internal/storage/filesystem"
 	"github.com/a1383n/bandar/internal/storage/sqlite"
 	"github.com/a1383n/bandar/internal/upstream"
@@ -260,6 +263,16 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 		identity := fmt.Sprintf("%s %s keyring=%s expiry=%t private=%t ttl=%s", repo.Name, origin.String(), trust, repo.RequireValidUntil, repo.AllowPrivate, repo.MetadataTTL)
 		metrics := new(cache.RepositoryMetrics)
 		var protocol cache.Protocol = aptPolicy
+		if repo.Type == "npm" || repo.Type == "composer" {
+			var format registry.Format = npm.Format{}
+			client.Transport = registry.PublicTransport{RoundTripper: client.Transport}
+			if repo.Type == "composer" {
+				format = composer.Format{}
+				client.CheckRedirect = composer.Redirect
+			}
+			protocol = registry.Adapter{Format: format, Origin: origin, TTL: repo.MetadataTTL}
+			identity = repo.Type + "-v1 " + identity
+		}
 		if repo.Type == "docker" {
 			protocol = oci.Adapter{MetadataTTL: repo.MetadataTTL}
 			client = oci.ClientWithObserver(client, metrics.Token)
@@ -270,7 +283,7 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 				return nil, fmt.Errorf("invalid prefetch target for %s", repo.Name)
 			}
 		}
-		repositories[repo.Name] = cache.Repository{Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
+		repositories[repo.Name] = cache.Repository{PublicURL: repo.PublicURL, Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
 	}
 	return repositories, nil
 }

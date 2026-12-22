@@ -1,7 +1,7 @@
 # System architecture
 
 [ADR 0001](../adr/0001-architecture.md) governs the modular monolith.
-The command wires YAML configuration, HTTP gateway, APT and optional OCI policies, cache engine,
+The command wires YAML configuration, HTTP gateway, APT, OCI, npm and Composer policies, cache engine,
 upstream transport, SQLite metadata, and the filesystem adapter. Core models
 have no concrete protocol or storage imports.
 
@@ -9,6 +9,9 @@ have no concrete protocol or storage imports.
    upstream request is a GET with an identity encoding preference. Client headers
    and query strings do not become upstream cache dimensions. The cache key
    separates origin, configured repository, trust material, and path.
+   [Public package registries](../adr/0006-registry-links.md) forward bounded
+   search parameters outside storage. The gateway renders archive links per
+   request from validated raw JSON. Distinct hosts share the repository cache.
 2. On a hit, the gateway holds a lifecycle lease and serves the file through
    the standard HTTP implementation, including HEAD, ranges, and client validators.
    Equivalent misses share a bounded fill and independent waiter cancellation.

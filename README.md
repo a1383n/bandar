@@ -7,7 +7,8 @@
 **Bandar is a lightweight, self-hosted cache for Debian and Ubuntu packages.**
 When several machines install the same package, Bandar downloads it on demand
 and serves subsequent requests from local storage while the entry is fresh.
-You can also enable public Docker image pulls in preview.
+Preview support includes public Docker pulls and
+[npm and Composer 2 registries](docs/registries.md).
 
 [Quick start](#quick-start) · [APT clients](#configure-apt-clients) · [Docker pulls](#docker-pull-through-proxy-preview) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing)
 
@@ -119,6 +120,17 @@ TTL. Digest requests have a one-year freshness ceiling. Upstream cache rules
 can shorten both. A cold HEAD fetches the complete object. Manifests are
 limited to 2 MiB and layers must fit the artifact and transfer limits.
 Push, delete, tag listing and private images are unsupported.
+
+## npm and Composer 2 proxies (preview)
+
+Use the [registry example](configs/registries.yaml) for a separate instance
+or add its repositories to your configuration. Both proxies support path
+routing, optional dedicated hosts and an explicit public URL for TLS proxies.
+The default Compose configuration remains APT-only.
+
+See the [client and migration guide](docs/registries.md) for npm, Yarn
+Classic, pnpm, Bun and Composer 2. Public metadata and package archives
+are cached. Search bypasses storage. Publish, login and audit are unsupported.
 
 ## Configuration
 

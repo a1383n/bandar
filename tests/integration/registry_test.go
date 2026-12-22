@@ -1,0 +1,177 @@
+package integration
+
+import (
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/a1383n/bandar/internal/protocols/npm"
+	"github.com/a1383n/bandar/internal/protocols/registry"
+)
+
+func TestRegistryRoutingAndIntegrity(t *testing.T) {
+	var gets, downloads atomic.Int32
+	var broken atomic.Bool
+	broken.Store(true)
+	data := "archive"
+	sum := sha512.Sum512([]byte(data))
+	sri := "sha512-" + base64.StdEncoding.EncodeToString(sum[:])
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=600")
+		switch r.URL.Path {
+		case "/@scope/pkg":
+			gets.Add(1)
+			fmt.Fprintf(w, `{"name":"@scope/pkg","versions":{"1":{"dist":{"integrity":%q,"tarball":"http://%s/pkg.tgz"}}}}`, sri, r.Host)
+		case "/pkg.tgz":
+			downloads.Add(1)
+			if broken.Load() {
+				io.WriteString(w, "bad")
+			} else {
+				io.WriteString(w, data)
+			}
+		case "/-/v1/search":
+			if r.URL.Query().Get("text") != "pkg" {
+				t.Error("missing query")
+			}
+			io.WriteString(w, "{}")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer origin.Close()
+	h, closeProxy := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer closeProxy()
+	repo := h.Repositories["test"]
+	repo.Client.Transport = registry.PublicTransport{RoundTripper: repo.Client.Transport}
+	repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute}
+	repo.Host = "npm.example.org"
+	h.Repositories["test"] = repo
+	get := func(path string) (int, string) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w.Code, w.Body.String()
+	}
+	link := func(path, base string) string {
+		t.Helper()
+		status, body := get(path)
+		var obj struct {
+			Versions map[string]struct {
+				Dist struct{ Tarball, Integrity string }
+			}
+		}
+		if status != 200 || json.Unmarshal([]byte(body), &obj) != nil {
+			t.Fatalf("%d %s", status, body)
+		}
+		d := obj.Versions["1"].Dist
+		if !strings.HasPrefix(d.Tarball, base) || d.Integrity != sri {
+			t.Fatal(d)
+		}
+		return d.Tarball
+	}
+	base := "http://127.0.0.1/repositories/test/"
+	host := "https://npm.example.org/"
+	archive := link(base+"@scope%2fpkg", base)
+	domain := link(host+"@scope/pkg", host)
+	if gets.Load() != 1 {
+		t.Fatal("metadata not shared")
+	}
+	if code, _ := get(archive); code != 502 {
+		t.Fatalf("bad digest %d", code)
+	}
+	broken.Store(false)
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			if code, body := get([]string{archive, domain}[i%2]); code != 200 || body != data {
+				t.Errorf("%d %s", code, body)
+			}
+		})
+	}
+	wg.Wait()
+	if downloads.Load() != 2 {
+		t.Fatalf("downloads %d", downloads.Load())
+	}
+	for _, path := range []string{"http://untrusted.invalid/repositories/test/@scope/pkg", base + "@scope%252fpkg", base + "@scope/pkg?text=bad", base + "-/v1/search?url=x", base + "-/v1/search?text=a&text=b"} {
+		if status, _ := get(path); status < 400 {
+			t.Errorf("accepted %s", path)
+		}
+	}
+	if code, body := get(base + "-/v1/search?text=pkg"); code != 200 || body != "{}" {
+		t.Fatalf("search %d %s", code, body)
+	}
+	repo.PublicURL = "https://public.example.org/js/"
+	h.Repositories["test"] = repo
+	link(host+"@scope/pkg", repo.PublicURL)
+	u, _ := url.Parse(archive)
+	if code, _ := get(strings.Replace(archive, u.Path, u.Path+"x", 1)); code < 400 {
+		t.Fatal("accepted altered link")
+	}
+	origin.Close()
+	if code, body := get(archive); code != 200 || body != data {
+		t.Fatal("warm cache required origin")
+	}
+}
+
+func TestRegistryStale(t *testing.T) {
+	var offline atomic.Bool
+	sum := sha512.Sum512([]byte("ok"))
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			w.WriteHeader(500)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=0")
+		if r.URL.Path == "/pkg" {
+			fmt.Fprintf(w, `{"name":"pkg","versions":{"1":{"dist":{"integrity":"sha512-%s","tarball":"/file.tgz"}}}}`, base64.StdEncoding.EncodeToString(sum[:]))
+			return
+		}
+		io.WriteString(w, "ok")
+	}))
+	defer origin.Close()
+	h, stop := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer stop()
+	repo := h.Repositories["test"]
+	repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute}
+	repo.StaleIfError = time.Hour
+	h.Repositories["test"] = repo
+	fetch := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	meta := "http://localhost/repositories/test/pkg"
+	raw := fetch(meta)
+	_, tail, _ := strings.Cut(raw.Body.String(), `"tarball":"`)
+	link, _, _ := strings.Cut(tail, `"`)
+	if link == "" || fetch(link).Body.String() != "ok" {
+		t.Fatal(raw.Body.String())
+	}
+	offline.Store(true)
+	if w := fetch(link); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || w.Body.String() != "ok" {
+		t.Fatal(w)
+	}
+	if w := fetch(meta); w.Code != 502 {
+		t.Fatal("served stale metadata")
+	}
+}
+
+func BenchmarkRegistryRender(b *testing.B) {
+	a := registry.Adapter{Format: npm.Format{}}
+	doc := []byte(`{"name":"pkg","versions":{"1":{"dist":{"tarball":"https://example.org/a.tgz"}}}}`)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := a.Render("pkg", doc, "https://registry.example.org/"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -30,7 +30,8 @@ for implemented behavior.
 ## Later work
 
 Validate the [Docker proxy preview](plans/docker-proxy.md) against Docker Hub.
-Evaluate npm, PyPI, Composer, Maven, Go Modules, NuGet, and RPM
+Expand [npm and Composer preview](../registries.md) coverage with real project
+lockfile migrations and large dependency trees. Evaluate PyPI, Maven, Go Modules, NuGet, and RPM
 independently after APT validation. Each adapter needs its own consistency and
 trust assessment.
 

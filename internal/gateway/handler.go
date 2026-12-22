@@ -16,6 +16,7 @@ import (
 )
 
 type Handler struct {
+	rendering        atomic.Int32
 	Monitor          Monitor
 	AdminToken       string
 	AccessLog        bool
@@ -84,6 +85,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 	}
 	registry := strings.HasPrefix(r.URL.Path, "/v2/")
 	name, path, ok := parseRoute(r)
+	base := ""
+	if !registry {
+		if n, p, b, matched := h.packageRoute(r); matched {
+			name, path, base, ok = n, p, b, b != ""
+		}
+	}
 	if registry {
 		host := r.Host
 		if v, _, err := net.SplitHostPort(host); err == nil {
@@ -120,6 +127,10 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 	}
 	defer release()
 	if repo.Protocol.Policy(core.CacheKey{Path: path}).Mode == core.CacheBypass {
+		if base != "" {
+			h.search(w, r, repo, path, cacheResult)
+			return
+		}
 		*cacheResult = "bypass"
 		if repo.Metrics != nil {
 			repo.Metrics.Bypass.Add(1)
@@ -193,6 +204,10 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 		break
 	}
 	defer file.Close()
+	if renderer, ok := repo.Protocol.(packageRenderer); ok && repo.Protocol.Metadata(path) {
+		h.renderMetadata(w, r, renderer, path, base, file, repo.Metrics)
+		return
+	}
 	if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
 		http.Error(w, "repository metadata expired", http.StatusBadGateway)
 		return

@@ -18,6 +18,11 @@ func TestLoad(t *testing.T) {
 		valid      bool
 	}{
 		{"valid", base, true},
+		{"npm", strings.Replace(base, "type: apt", "type: npm", 1) + "    public_url: https://example.org/npm/\n", true},
+		{"composer", strings.Replace(base, "type: apt", "type: composer", 1) + "    host: composer.example.org\n", true},
+		{"bad public url", strings.Replace(base, "type: apt", "type: npm", 1) + "    public_url: https://user@example.org/\n", false},
+		{"host collision", strings.Replace(base, "type: apt", "type: composer", 1) + "    host: shared.example.org\n" + docker + "    host: shared.example.org\n", false},
+		{"apt public url", base + "    public_url: https://example.org/\n", false},
 		{"port overflow", strings.Replace(base, ".invalid/", ".invalid:65536/", 1), false},
 		{"port zero", strings.Replace(base, ".invalid/", ".invalid:0/", 1), false},
 		{"mixed", base + docker, true},

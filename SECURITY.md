@@ -22,7 +22,9 @@ and [changelog](CHANGELOG.md). There is no published backport schedule.
 
 ## Deployment boundaries
 
-Bandar serves configured APT origins and optional public Docker registries.
+Bandar serves configured APT origins and optional public Docker, npm and
+Composer registries. See [registry boundaries](docs/registries.md#operation-and-limits)
+for external archive hosts and checksum coverage.
 Keep proxy and metrics endpoints behind a network
 access boundary, keep its data directory private, and preserve APT verification
 on every client. See the [deployment and trust model](README.md#cache-and-trust)

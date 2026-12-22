@@ -16,6 +16,7 @@ import (
 )
 
 type Repository struct {
+	PublicURL         string        `yaml:"public_url"`
 	Host              string        `yaml:"host"`
 	StaleIfError      time.Duration `yaml:"stale_if_error"`
 	Prefetch          []string      `yaml:"prefetch"`
@@ -129,10 +130,12 @@ func Load(path string) (Config, error) {
 		return c, errors.New("configure 1 to 256 repositories")
 	}
 	hosts := map[string]bool{}
+	named := map[string]bool{}
 	seen := map[string]bool{}
 	for i := range c.Repositories {
 		r := &c.Repositories[i]
-		if !repoName.MatchString(r.Name) || seen[r.Name] || (r.Type != "apt" && r.Type != "docker") {
+		packages := r.Type == "npm" || r.Type == "composer"
+		if !repoName.MatchString(r.Name) || seen[r.Name] || (!packages && r.Type != "apt" && r.Type != "docker") {
 			return c, fmt.Errorf("invalid repository name or protocol at index %d", i)
 		}
 		seen[r.Name] = true
@@ -146,9 +149,24 @@ func Load(path string) (Config, error) {
 				return c, fmt.Errorf("invalid upstream port at index %d", i)
 			}
 		}
-		if r.Type == "docker" {
+		if r.PublicURL != "" {
+			p, err := url.Parse(r.PublicURL)
+			if !packages || err != nil || p.Hostname() == "" || (p.Scheme != "https" && p.Scheme != "http") || p.User != nil || p.RawQuery != "" || p.ForceQuery || p.Fragment != "" || p.RawPath != "" || strings.Contains(p.Path, "..") || strings.ContainsAny(p.Path, "\\%") {
+				return c, errors.New("invalid public_url")
+			}
+			if port := p.Port(); port != "" {
+				if n, e := strconv.ParseUint(port, 10, 16); e != nil || n == 0 {
+					return c, errors.New("invalid public_url port")
+				}
+			}
+		}
+		if packages || r.Type == "docker" {
 			r.Host = strings.ToLower(r.Host)
 			if r.Host != "" {
+				if named[r.Host] {
+					return c, errors.New("duplicate repository host")
+				}
+				named[r.Host] = true
 				if len(r.Host) > 253 {
 					return c, errors.New("registry hostname too long")
 				}
@@ -158,12 +176,18 @@ func Load(path string) (Config, error) {
 					}
 				}
 			}
-			if hosts[r.Host] || hosts[""] || (r.Host == "" && len(hosts) > 0) || r.Keyring != "" || r.RequireValidUntil || (u.Path != "" && u.Path != "/") || u.RawPath != "" || (u.Scheme != "https" && !r.AllowPrivate) {
+			if packages {
+				if r.Keyring != "" || r.RequireValidUntil || u.RawPath != "" || (u.Scheme != "https" && !r.AllowPrivate) {
+					return c, errors.New("invalid package registry")
+				}
+			} else if hosts[r.Host] || hosts[""] || (r.Host == "" && len(hosts) > 0) || r.Keyring != "" || r.RequireValidUntil || (u.Path != "" && u.Path != "/") || u.RawPath != "" || (u.Scheme != "https" && !r.AllowPrivate) {
 				return c, fmt.Errorf("invalid or duplicate Docker proxy at index %d", i)
 			}
-			hosts[r.Host] = true
+			if !packages {
+				hosts[r.Host] = true
+			}
 		} else if r.Host != "" {
-			return c, errors.New("host requires docker")
+			return c, errors.New("host requires docker, npm or composer")
 		}
 		if r.StaleIfError < 0 || r.StaleIfError > 24*time.Hour || len(r.Prefetch) > 32 || (len(r.Prefetch) > 0 && r.RefreshInterval < time.Minute) || (len(r.Prefetch) == 0 && r.RefreshInterval != 0) {
 			return c, errors.New("invalid stale or prefetch settings")
