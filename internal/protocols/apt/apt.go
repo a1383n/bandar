@@ -266,9 +266,15 @@ func (a Adapter) IndexIntegrity(ctx context.Context, path string, peer func(stri
 	if !expiry.IsZero() && !time.Now().Before(expiry) {
 		return result, errors.New("index Release expired")
 	}
+	return indexCommitment(body, parts[2], expiry)
+}
+
+func indexCommitment(body []byte, path string, expiry time.Time) (core.Integrity, error) {
+	var result core.Integrity
 	scanner := bufio.NewScanner(bytes.NewReader(body))
 	var algorithm string
-	var generation = fmt.Sprintf("%x", sha256.Sum256(body))
+	seen := make(map[string]bool, 2)
+	generation := fmt.Sprintf("%x", sha256.Sum256(body))
 	for scanner.Scan() {
 		line := scanner.Text()
 		switch line {
@@ -287,19 +293,30 @@ func (a Adapter) IndexIntegrity(ctx context.Context, path string, peer func(stri
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) != 3 || fields[2] != parts[2] || result.Digest.Algorithm == "sha512" && algorithm == "sha256" {
+		if len(fields) != 3 || fields[2] != path {
 			continue
 		}
-		if result.Digest.Algorithm == algorithm {
+		if seen[algorithm] {
 			return result, errors.New("duplicate signed index commitment")
 		}
+		seen[algorithm] = true
+		length := map[string]int{"sha256": 64, "sha512": 128}[algorithm]
+		if len(fields[0]) != length {
+			return result, errors.New("invalid signed index digest length")
+		}
+		if _, err := hex.DecodeString(fields[0]); err != nil {
+			return result, errors.New("invalid signed index digest")
+		}
 		size, e := strconv.ParseInt(fields[1], 10, 64)
-		if e != nil || size < 0 {
+		if e != nil || size < 0 || result.Digest.Algorithm != "" && result.Size != size {
 			return result, errors.New("invalid signed index size")
+		}
+		if result.Digest.Algorithm == "sha512" {
+			continue
 		}
 		result = core.Integrity{Digest: core.Digest{Algorithm: algorithm, Value: strings.ToLower(fields[0])}, Size: size, Expires: expiry, Generation: generation}
 	}
-	if err = scanner.Err(); err != nil {
+	if err := scanner.Err(); err != nil {
 		return result, err
 	}
 	if result.Digest.Algorithm == "" {

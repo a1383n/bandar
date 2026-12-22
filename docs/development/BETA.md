@@ -2,7 +2,20 @@
 
 Since v0.1.0-beta.1 the development tree includes read-only public Docker
 registries, verified file recovery, optional refresh and cache administration,
-and expanded observability. Compose now publishes on loopback by default.
+and expanded observability. Compose still binds to loopback by default. Set
+`BANDAR_BIND` explicitly for other interfaces.
+
+The expected next version is **v0.1.0-beta.2** if the current commits land
+on master with the existing release history. The automated image target
+is Linux amd64. ARM64 remains under evaluation.
+
+- Docker supports public pull-through caching only. Preserve the Host header
+  and route each configured registry hostname to its own /v2/ endpoint.
+- APT server verification now rejects duplicate SHA256 or SHA512 entries,
+  malformed digests and conflicting sizes for the requested canonical index.
+  A valid pair still selects SHA512 regardless of section order.
+- GET / exposes the service version. Restrict it at the reverse proxy if
+  needed. Use /readyz for traffic checks and /healthz for liveness.
 
 ## Install and operate
 

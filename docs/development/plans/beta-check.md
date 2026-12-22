@@ -61,3 +61,37 @@ Live DNS rebinding and extended outage tests remain open.
   sha256:c6ac44be57a30f103b0a104f5eb69abd0e3a360b6b1405ddc9267be8ed492234.
   External Hub fallback was impossible. This used HTTP loopback and the vfs
   driver. The earlier TLS check was separate.
+
+## Final local rehearsal
+
+Compare dev with beta.1 and simulate integration with master. Reproduce and
+fix order-dependent signed index parsing without changing valid archives.
+Repeat Go tests, short load, signed APT, binary and container checks. Record
+external gates separately. Keep all artifacts local and use the snapshot
+rollback procedure in [beta notes](../BETA.md) if needed.
+
+- Base dev 8d3a6a6 plus the local APT fix. A merge-tree check of the committed
+  base with master 42a510b was clean. The beta.1 Git note confirms the master
+  channel. The installed commit analyzer and version calculator predict
+  0.1.0-beta.2. No Go or release lockfile changes since beta.1.
+- A regression test first reproduced order-dependent handling of duplicate
+  SHA256 records after SHA512 and conflicting sizes. Both section orders
+  now pass validation tests, including rejection of malformed digests.
+- Go 1.26.12 container tests and vet passed. Host Go 1.27.5 vet, uncached
+  race tests, signed archive tests, make e2e and make stress passed.
+  Dashboard coverage was skipped. No extended soak.
+- Linux CGO_ENABLED=0 builds used Go 1.26.12, -trimpath -buildvcs=false
+  and -ldflags="-s -w -X main.version=0.1.0-beta.2". Both versions and
+  SHA256 checks passed (ARM64 via QEMU). Local checksums before publication:
+  - amd64 b4bf66ad98bb7185cca9e11dcbdd74dd6a10f730cc6a17e3709ba44bf3329907
+  - arm64 86f0fc459849991204456942820a1dea4db603f26bce33f36351e54efe73e316
+- Original Dockerfile, host network and build CA secret, amd64 image ID
+  sha256:0ce8000078ca16f4f836c521ad11d7e71203eee7c94114f5b617ba8c13fc0a8f.
+  The embedded binary matched the amd64 checksum. Isolated Compose readiness,
+  version page, UID 65532, gpgv 2.4.9 and metrics passed. No older versions
+  in 178 Alpine main secfix comparisons against the earlier snapshot.
+- govulncheck v1.9.0 reported no findings for source or either binary using
+  4,999 local OSV records (golang/vulndb f764e30). Live lookup returned 403.
+  The Actions API returned 404 without authenticated access. Verify CI and
+  online scanning on the final revision and run release-check.yml on dev
+  for native ARM64 before claiming native coverage. No publication.

@@ -2,6 +2,9 @@
 
 See [unreleased beta notes](BETA.md) and [short compatibility checks](plans/beta-check.md).
 
+APT now checks both SHA256 and SHA512 records for duplicate entries, malformed
+digests and inconsistent sizes before selecting the strongest index digest.
+See the [local rehearsal and remaining checks](plans/beta-check.md#final-local-rehearsal).
 
 GET / serves an embedded status page with the running version. Automated probes continue to use /healthz and /readyz.
 ## Monitoring
