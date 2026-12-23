@@ -1,6 +1,6 @@
 services:
   bandar:
-    image: ${BANDAR_IMAGE:-ghcr.io/a1383n/bandar:dev}
+    image: ${BANDAR_IMAGE:-bandar:local}
     build: .
     ports:
       - "${BANDAR_BIND:-127.0.0.1}:${BANDAR_PORT:-8088}:8080"
@@ -11,7 +11,12 @@ services:
       - BANDAR_LOG_LEVEL
     volumes:
       - bandar-data:/data
-      - ./configs/bandar.yaml:/etc/bandar.yaml:ro
+      - type: bind
+        source: ./bandar.yaml
+        target: /etc/bandar.yaml
+        read_only: true
+        bind:
+          create_host_path: false
     logging:
       driver: local
       options:

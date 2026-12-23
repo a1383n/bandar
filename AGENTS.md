@@ -6,7 +6,7 @@ Bandar (بندر) is a self-hosted, read-only repository proxy and cache.
 Operators configure named repositories for APT, Alpine apk, Docker/OCI,
 npm and Composer 2. Clients use their existing package managers. One Go
 process shares download limits, SQLite metadata and a local blob store.
-The default Compose sample enables APT. See [all five types](configs/pilot.yaml).
+Compose reads the operator’s local `bandar.yaml`. See [all five types](bandar.example.yaml).
 
 Optimize for repeat installs and concurrent CI builds. Measure client
 latency, origin traffic and resource cost together. Preserve freshness,
@@ -27,7 +27,7 @@ Check `go.mod` for the required patch version and `go version` for the active to
   package handles archive links for npm and Composer.
 - [Performance guide](docs/performance.md) defines repeatable workloads and metrics.
 - [Storage](internal/storage/) contains filesystem blobs and the SQLite metadata index.
-- [Local configuration](configs/bandar.yaml), [Makefile](Makefile), and
+- [Local configuration](bandar.example.yaml), [Makefile](Makefile), and
   [integration tests](tests/integration/) cover typical development workflows.
 - [Architecture](docs/architecture/overview.md) explains boundaries and the request lifecycle.
 - [ADR 0001](docs/adr/0001-architecture.md) records the accepted architecture.

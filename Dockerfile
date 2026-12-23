@@ -19,7 +19,7 @@ RUN apk add --no-cache --upgrade gpgv busybox busybox-binsh ssl_client libcrypto
     && install -d -o 65532 -g 65532 -m 0700 /data
 
 COPY --from=build /bandar /usr/local/bin/bandar
-COPY configs/bandar.yaml /etc/bandar.yaml
+COPY bandar.example.yaml /etc/bandar.yaml
 
 ENV BANDAR_LISTEN=0.0.0.0:8080 BANDAR_DATA=/data
 USER 65532:65532

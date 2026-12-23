@@ -16,21 +16,10 @@ are pinned in the release job's lockfile and excluded from the Bandar image.
   The image label and the binary's `bandar version` report the same version.
   Verify the exact tag with an anonymous pull before announcing public access.
 
-For a versioned trial use the corresponding source tag. The default
-Compose file enables APT. The [published pilot](https://github.com/a1383n/bandar/blob/v0.1.0-beta.3/docs/development/PILOT.md)
-covers all five ecosystems. For standard Compose, save the following as
-`compose.release.yaml` alongside `compose.yaml`.
-
-```yaml
-services:
-  bandar:
-    image: ghcr.io/a1383n/bandar:0.1.0-beta.3
-```
-
-```sh
-docker compose -f compose.yaml -f compose.release.yaml pull
-docker compose -f compose.yaml -f compose.release.yaml up --no-build --wait
-```
+Use the [production guide](../production.md) with the current
+`compose.yaml`. Set `BANDAR_IMAGE` to the published digest and keep
+`bandar.yaml` outside version control. The older Beta 3 tag has a different
+Compose layout. Use that tag only as the image build context.
 
 The release job uses the repository's GitHub token to write the changelog
 commit, release tag and package. Repository rules must permit those bot writes.
@@ -52,5 +41,5 @@ Pull a fresh copy before testing, since the tag moves:
 docker pull ghcr.io/a1383n/bandar:dev
 ```
 
-To use it with Compose, substitute this image for the versioned image in the
-override above and run the same pull and startup commands.
+For a development trial set `BANDAR_IMAGE=ghcr.io/a1383n/bandar:dev`
+and run `docker compose up -d --no-build --wait` in a separate project.

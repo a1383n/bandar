@@ -8,13 +8,13 @@ network policy if a build must only reach Bandar.
 
 ## Start a separate instance
 
-From the checkout, build the binary and run the [example](../configs/registries.yaml)
+From the checkout, build the binary and run the [example](../bandar.example.yaml)
 with a fresh directory. Leave an existing service and its database alone.
 
 ```sh
 make build
 BANDAR_DATA="$(mktemp -d)" BANDAR_LISTEN=127.0.0.1:18088 \
-  ./bin/bandar serve -config configs/registries.yaml
+  ./bin/bandar serve -config bandar.example.yaml
 ```
 
 Check the HTTP listener from a second shell.

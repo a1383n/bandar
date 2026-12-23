@@ -2,20 +2,22 @@
 
 Bandar brings APT, Alpine apk, Docker/OCI, npm and Composer 2 together
 behind one self-hosted repository proxy and cache. Start with the
-[setup options](../README.md#quick-start) or try all five below.
-For a pinned Linux amd64 container see [release instructions](development/RELEASES.md).
+[local Compose setup](../README.md#quick-start) or try the standalone binary below.
+Copy [bandar.example.yaml](../bandar.example.yaml) to `bandar.yaml` once,
+then [add repositories](../README.md#add-a-repository) in your own file.
+For a pinned Linux amd64 deployment see [production setup and rollback](production.md).
 
 ## Try all five repository types
 
 From a Linux source checkout with Go, GNU Make and curl, run the
-[combined configuration](../configs/pilot.yaml) on a free loopback port.
+local `bandar.yaml` on a free loopback port.
 Use a fresh test directory. Keep it until you finish restart tests.
 
 ```sh
 make build
-./bin/bandar config validate -config configs/pilot.yaml
+./bin/bandar config validate
 export BANDAR_DATA="$(mktemp -d)"
-BANDAR_LISTEN=127.0.0.1:18088 ./bin/bandar serve -config configs/pilot.yaml
+BANDAR_LISTEN=127.0.0.1:18088 ./bin/bandar serve
 ```
 
 In a second terminal, test the routes you intend to use. The readiness

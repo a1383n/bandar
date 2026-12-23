@@ -6,7 +6,7 @@ remains 1.26.12. The SQLite driver moves to 0.39.0 with its new WASM
 dependency. YAML moves to 3.0.6 and x/sys to 0.51.0. Release checks
 use QEMU action 4.4.0 and Buildx action 4.4.1.
 
-Use the [Beta 3 pilot guide](https://github.com/a1383n/bandar/blob/v0.1.0-beta.3/docs/development/PILOT.md) to select the published Linux amd64
+Use the [deployment guide](../production.md) to select the published Linux amd64
 image. Back up the entire stopped cache before upgrading. No Bandar
 schema changes are included. Restore the matching beta.2 snapshot
 and image if rollback is needed.
@@ -16,7 +16,7 @@ and image if rollback is needed.
 Beta 2 introduced read-only public Docker
 registries, public npm and Composer 2 proxies, Alpine repositories,
 verified file recovery, optional refresh and cache administration.
-The [local pilot](PILOT.md) uses 0.1.0-beta.2-rc.1 and binds to loopback.
+The [pilot guide](PILOT.md) covers isolated validation on loopback.
 
 - Alpine preserves signed index and package bytes for apk verification.
   Encoded responses are rejected. Keep apk signature checks enabled.
@@ -37,7 +37,7 @@ is Linux amd64. ARM64 remains under evaluation.
 ## Install and operate
 
 Follow the [pilot guide](PILOT.md) for an isolated installation.
-For a field trial, start with [the sample](../../configs/pilot.yaml),
+For a field trial, start with [the sample](../../bandar.example.yaml),
 set a persistent private data directory such as /var/lib/bandar and use the
 actual registry hostname. Keep the listener on loopback behind TLS. Replace
 example origins with approved ones. Mount distribution keyrings read-only

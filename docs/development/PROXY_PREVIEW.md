@@ -1,9 +1,8 @@
 # Repository controls and Docker routing
 
-The examples use the [APT and Docker preview](../../configs/preview.yaml).
-Review its third-party origins before sending traffic. For all five types
-see the [pilot configuration](../../configs/pilot.yaml). Use a separate data
-directory and run only one example at a time on port 18088.
+These commands use the [common template](../../bandar.example.yaml)
+with a temporary cache on port 18088. Leave existing deployments running
+on their own ports and volumes.
 
 ## Try it locally
 
@@ -11,11 +10,11 @@ From the source root, run the development binary on Linux amd64.
 
 ```sh
 make build
-./bin/bandar serve -config configs/preview.yaml
+BANDAR_DATA="$(mktemp -d)" BANDAR_LISTEN=127.0.0.1:18088 ./bin/bandar serve -config bandar.example.yaml
 ```
 
 From another terminal, check readiness, pull an image, and inspect the
-per-repository counters. The example uses the OVH Debian mirror and the third-party Abrha registry.
+per-repository counters. The example uses Debian and Docker Hub.
 APT clients retain their usual archive keyrings and signature checks.
 
 ```sh
@@ -73,7 +72,7 @@ request and URL-encode the path when needed.
 
 ```sh
 curl -u admin -X POST -H 'X-Bandar-Admin: 1' \
-  'http://127.0.0.1:18088/admin/refresh?repo=abrha&path=v2/library/alpine/manifests/latest'
+  'http://127.0.0.1:18088/admin/refresh?repo=dockerhub&path=v2/library/alpine/manifests/latest'
 curl -u admin -X POST -H 'X-Bandar-Admin: 1' \
   'http://127.0.0.1:18088/admin/invalidate?repo=debian&path=dists/stable/InRelease'
 ```

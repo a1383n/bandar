@@ -1,10 +1,17 @@
 # Project status
 
+## Local repository configuration
+
+The [copy-once setup](../../README.md#quick-start) uses a Git-ignored
+`bandar.yaml` for both the standalone CLI and `compose.yaml`. [Production](../production.md)
+and [pilot](PILOT.md) deployments share the same template. Use separate
+projects and volumes. See the [migration plan](plans/single-config.md).
+
 ## Release baseline
 
 [Beta 3](https://github.com/a1383n/bandar/releases/tag/v0.1.0-beta.3)
 includes all five [repository types](../../README.md#supported-repositories).
-The default Compose sample enables APT. See the [pilot configuration](../../configs/pilot.yaml)
+Compose reads the operator’s local `bandar.yaml`. See the [pilot configuration](../../bandar.example.yaml)
 for the combined setup and [measurements](../performance.md) for the local
 benchmark method. The [documentation refresh](plans/repository-docs.md)
 separates historical measurements from current guidance.
@@ -149,8 +156,7 @@ and gpgv, and Docker reported a size of 32.9 MB.
 
 The online Go source scan passed for the dependency update. See the
 [verification notes](plans/dependabot-1-7.md). Repeat the scan on new
-revisions. Compose defaults to the moving `dev` image and CI tests a
-local source build.
+revisions. Compose defaults to `bandar:local`. CI tests a local source build.
 
 ## Live APT verification
 
