@@ -1,3 +1,13 @@
+# [0.1.0-beta.4](https://github.com/a1383n/bandar/compare/v0.1.0-beta.3...v0.1.0-beta.4) (2026-12-23)
+
+### Features
+
+* **config:** unify repository configuration and document production deployment ([deec5cf](https://github.com/a1383n/bandar/commit/deec5cfdb518941472b1e56eef7aa7a07133ce75))
+
+### BREAKING CHANGES
+
+* **config:** Compose now mounts ./bandar.yaml and defaults to bandar:local. Copy the previous configuration to bandar.yaml or start from bandar.example.yaml. Retain the existing project name to reuse the data volume.
+
 # [0.1.0-beta.3](https://github.com/a1383n/bandar/compare/v0.1.0-beta.2...v0.1.0-beta.3) (2026-12-22)
 
 ### Bug Fixes
