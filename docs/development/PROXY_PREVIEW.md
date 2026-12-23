@@ -1,23 +1,20 @@
-# APT and Docker development build
+# Repository controls and Docker routing
 
-This development snapshot adds public Docker pulls, host routing, anonymous
-Bearer tokens, optional refresh jobs, cache controls and repository counters.
-Existing APT configurations and SQLite schema v2 remain usable. Stop the
-previous process before opening its data directory. For isolated tests use
-the [preview configuration](../../configs/preview.yaml) and a separate data
-directory. Remove new YAML fields and Docker entries before downgrading.
-Keep a backup before testing against real data.
+These commands use the [common template](../../bandar.example.yaml)
+with a temporary cache on port 18088. Leave existing deployments running
+on their own ports and volumes.
 
 ## Try it locally
 
 From the source root, run the development binary on Linux amd64.
 
 ```sh
-bin/0.1.0-dev/bandar-linux-amd64 serve -config configs/preview.yaml
+make build
+BANDAR_DATA="$(mktemp -d)" BANDAR_LISTEN=127.0.0.1:18088 ./bin/bandar serve -config bandar.example.yaml
 ```
 
 From another terminal, check readiness, pull an image, and inspect the
-per-repository counters. The example uses the OVH Debian mirror and the third-party Abrha registry.
+per-repository counters. The example uses Debian and Docker Hub.
 APT clients retain their usual archive keyrings and signature checks.
 
 ```sh
@@ -75,7 +72,7 @@ request and URL-encode the path when needed.
 
 ```sh
 curl -u admin -X POST -H 'X-Bandar-Admin: 1' \
-  'http://127.0.0.1:18088/admin/refresh?repo=abrha&path=v2/library/alpine/manifests/latest'
+  'http://127.0.0.1:18088/admin/refresh?repo=dockerhub&path=v2/library/alpine/manifests/latest'
 curl -u admin -X POST -H 'X-Bandar-Admin: 1' \
   'http://127.0.0.1:18088/admin/invalidate?repo=debian&path=dists/stable/InRelease'
 ```

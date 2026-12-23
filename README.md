@@ -4,35 +4,63 @@
 [![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Bandar is a lightweight, self-hosted cache for Debian, Ubuntu and Alpine Linux packages.**
-When several machines install the same package, Bandar downloads it on demand
-and serves subsequent requests from local storage while the entry is fresh.
-Preview support includes public Docker pulls and
-[npm and Composer 2 registries](docs/registries.md).
+**One shared cache for packages, container images and application dependencies.**
 
-[Quick start](#quick-start) · [APT clients](#configure-apt-clients) · [Docker pulls](#docker-pull-through-proxy-preview) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing)
+Bandar is a self-hosted repository proxy for **APT, Alpine apk, Docker/OCI,
+npm and Composer 2**. Your developers and CI runners keep using their usual
+tools. When several clients request the same public artifact, Bandar can
+share one upstream download and serve fresh copies from local storage.
 
-- **Shared downloads** let concurrent clients reuse one upstream fetch.
-- **Bounded storage** combines a local SHA-256 blob store, a SQLite index and automatic garbage collection.
-- **APT compatibility** preserves signed metadata and supports optional server-side verification with `gpgv`.
+[Documentation](docs/README.md) · [Quick start](#quick-start) · [Client setup](#supported-repositories) · [Configuration](#configuration) · [Performance](docs/performance.md) · [Architecture](docs/architecture/overview.md) · [Troubleshooting](#troubleshooting)
 
-Bandar runs as a single Go binary on Linux. It caches requested content, so
-a new installation needs upstream access. See the [architecture](docs/architecture/overview.md)
-and [current limitations](docs/development/STATUS.md) before deploying.
+## Supported repositories
+
+| Repository | Client | Example route | Guide |
+| --- | --- | --- | --- |
+| APT | apt, apt-get | `/repositories/debian/` | [Debian and Ubuntu](#configure-apt-clients) |
+| Alpine | apk | `/repositories/alpine/` | [Indexes and packages](docs/alpine.md) |
+| Docker / OCI | Docker Engine | `/v2/` | [Pulls and routing](#docker-pull-through-proxy-preview) |
+| npm | npm, Yarn Classic, pnpm, Bun | `/repositories/npm/` | [Registry and lockfiles](docs/registries.md) |
+| Composer | Composer 2 | `/repositories/composer/` | [Metadata and archives](docs/registries.md) |
+
+The [starter configuration](bandar.example.yaml) runs all five types in
+one process, each with its own upstream policy. Alpine, Docker/OCI, npm
+and Composer 2 are in preview. The service supports public reads. Publishing,
+private registries and arbitrary URL forwarding are outside its scope.
+
+## What changes on a repeat build?
+
+- **Cold cache.** The first request needs upstream access. Concurrent
+  requests for the same object can share one download. Distinct downloads
+  compete for a bounded number of slots.
+- **Warm cache.** Fresh files are served locally. Identical bytes can share
+  disk space even when repository entries have different expiry times.
+- **Expired entry.** A revalidation can still contact the origin. A warm
+  cache alone cannot guarantee an offline build.
+
+One Linux binary uses SQLite and a local SHA-256 blob store. Measure
+[upstream bytes, latency and saturation](docs/performance.md) before
+tuning concurrency. Review [deployment limits](docs/development/STATUS.md)
+before moving shared runners.
 
 ## Quick start
 
-Use a POSIX shell with Git, Docker Compose v2 with `--wait` support, and curl.
-This builds the development branch locally and starts Bandar on loopback.
+For a server deployment, use the [production guide](docs/production.md).
+
+With Git and Docker Compose v2, clone the project and copy [the starter file](bandar.example.yaml) once.
+It includes working examples for all five repository types. Keep the entries
+you need in `bandar.yaml`. Git ignores this file and Docker excludes it from
+the image build.
 
 ```sh
 git clone --branch dev https://github.com/a1383n/bandar.git
 cd bandar
-BANDAR_IMAGE=bandar:local docker compose up --build --wait
+cp bandar.example.yaml bandar.yaml
+docker compose up -d --build --wait
 ```
 
 Open [the service page](http://127.0.0.1:8088/) to see the running version.
-To test the entire path through the proxy, fetch Debian metadata twice.
+With the starter file, fetch Debian metadata twice to check the cache.
 
 ```sh
 url=http://127.0.0.1:8088/repositories/debian/dists/stable/InRelease
@@ -44,17 +72,43 @@ docker compose logs --tail 10 bandar
 On an empty cache, look for two HTTP 200 records with `"cache_result":"miss"`
 followed by `"cache_result":"hit"`. The second request used the local copy.
 
-<details>
-<summary>Use a published container image</summary>
+### Add a repository
 
-From the checkout, run `docker compose up --wait` to use the default
-`ghcr.io/a1383n/bandar:dev` image. For a reproducible deployment, set
-`BANDAR_IMAGE` to an available versioned image from
-[GitHub Packages](https://github.com/a1383n/bandar/pkgs/container/bandar).
-Keep the Compose file and configuration aligned with the selected version.
-See the [release guide](docs/development/RELEASES.md).
+Append a block under the existing `repositories:` list in `bandar.yaml`.
+For example, add another public npm registry under your own route.
 
-</details>
+```yaml
+  - name: team-npm
+    type: npm
+    upstream: https://registry.npmjs.org
+```
+
+Choose a unique name of up to 63 lowercase letters, digits and hyphens.
+Start with a letter or digit. Set `type` to `apt`, `alpine`, `npm`, `composer`
+or `docker` and use the matching upstream URL. Keep credentials out of URLs.
+Docker uses `/v2/` and needs distinct hostnames for multiple registries.
+
+Validate the edited file before replacing the running container. The named
+volume keeps the cache. Test the new route with your usual client.
+
+```sh
+docker compose run --rm --no-deps bandar config validate -config /etc/bandar.yaml &&
+docker compose up -d --force-recreate --wait
+npm view is-number version --registry=http://127.0.0.1:8088/repositories/team-npm/
+```
+
+### Production deployment
+
+Follow the [Linux deployment guide](docs/production.md) for a pinned
+Beta 4 image, local build from the release tag, TLS, backups and rollback.
+Use the same Compose file and `bandar.yaml` throughout. The current service
+is a beta. Test your real workloads before expanding access.
+
+**Migrating an existing install?** Before updating the checkout, back up
+the active YAML outside the repository. Copy it to `./bandar.yaml` instead
+of copying the example. Preserve your Compose project name and data volume.
+The previous local overlay used project `bandar-local`. Keep that project
+with `docker compose -p bandar-local` for every command in that deployment.
 
 ## Configure APT clients
 
@@ -90,8 +144,8 @@ the Bandar URL in the output. To revert, restore the backup and rerun the update
 
 ## Alpine Linux (preview)
 
-Merge the repository from [configs/alpine.yaml](configs/alpine.yaml) into
-your configuration and restart Bandar. Replace the Alpine mirror prefix in
+The starter file includes Alpine. For other configurations, copy the entry
+from [bandar.example.yaml](bandar.example.yaml). Replace the Alpine mirror prefix in
 `/etc/apk/repositories` with `https://bandar.example.org/repositories/alpine`
 using your own hostname. Keep the existing branch and components.
 Run `apk update` and `apk add jq` with signature verification enabled.
@@ -100,8 +154,8 @@ and verification with real clients.
 
 ## Docker pull-through proxy (preview)
 
-In [configs/bandar.yaml](configs/bandar.yaml), add this entry under the existing
-`repositories:` key alongside the APT entries.
+The starter file already contains this entry. For other configurations,
+add it under the existing `repositories:` key.
 
 ```yaml
   - name: dockerhub
@@ -109,10 +163,9 @@ In [configs/bandar.yaml](configs/bandar.yaml), add this entry under the existing
     upstream: https://registry-1.docker.io
 ```
 
-If Bandar is already running, reload the configuration.
+After [applying configuration changes](#add-a-repository), test a pull.
 
 ```sh
-docker compose restart bandar
 docker pull 127.0.0.1:8088/library/alpine:latest
 ```
 
@@ -133,10 +186,9 @@ Push, delete, tag listing and private images are unsupported.
 
 ## npm and Composer 2 proxies (preview)
 
-Use the [registry example](configs/registries.yaml) for a separate instance
+Use the [registry example](bandar.example.yaml) for a separate instance
 or add its repositories to your configuration. Both proxies support path
 routing, optional dedicated hosts and an explicit public URL for TLS proxies.
-The default Compose configuration remains APT-only.
 
 See the [client and migration guide](docs/registries.md) for npm, Yarn
 Classic, pnpm, Bun and Composer 2. Public metadata and package archives
@@ -144,8 +196,8 @@ are cached. Search bypasses storage. Publish, login and audit are unsupported.
 
 ## Configuration
 
-Compose mounts [configs/bandar.yaml](configs/bandar.yaml) read-only.
-The file contains the full default configuration with comments.
+Compose mounts `./bandar.yaml` read-only. A missing file stops startup.
+The [template](bandar.example.yaml) documents the available limits.
 Unknown fields and invalid limits are rejected.
 
 | Setting | Default | Purpose |
@@ -164,8 +216,8 @@ These override YAML inside the container. A named volume keeps cached data
 across container replacements. Standalone relative paths resolve from the
 working directory.
 
-After editing YAML, run `docker compose restart bandar`. For environment
-changes, repeat your startup command with the same image selection.
+After editing YAML, [validate and recreate the service](#add-a-repository)
+using the same Compose file and image selection.
 For an isolated beta trial, follow the [pilot guide](docs/development/PILOT.md).
 See the [preview guide](docs/development/PROXY_PREVIEW.md) for prefetch,
 digest fallback, management and multi-registry routing.
@@ -178,7 +230,7 @@ Bandar writes logs to stderr. Set `logging.format` to `json` or `text` and
 environment overrides to Bandar.
 
 ```sh
-BANDAR_IMAGE=bandar:local BANDAR_LOG_FORMAT=text BANDAR_LOG_LEVEL=debug docker compose up --wait
+BANDAR_LOG_FORMAT=text BANDAR_LOG_LEVEL=debug docker compose up --wait
 docker compose logs -f bandar
 ```
 
@@ -218,8 +270,9 @@ Bandar serves configured public repositories to clients on a trusted network.
 Use a TLS-terminating reverse proxy and network or client access controls if
 exposing it beyond that boundary. It accepts fixed origins, verifies upstream
 HTTPS certificates, checks actual dial addresses, and rejects client-controlled
-origin URLs. Cross-origin redirects are blocked except for selected HTTPS
-Docker Hub blob delivery hosts. Private or authenticated artifact
+origin URLs. Protocol adapters constrain cross-origin downloads. Docker blob redirects
+and registry archive links have separate destination rules. See the
+[registry policy](docs/adr/0006-registry-links.md). Private or authenticated artifact
 sharing is outside the deployment model. Keep the data directory and its parents
 under operator control and use a local filesystem with hard links and file sync.
 
@@ -252,6 +305,7 @@ counters and gauges. See the [Grafana and Prometheus setup](monitoring/README.md
 
 | Symptom | What to check |
 | --- | --- |
+| Docker reports a mount error for `bandar.yaml` | Create the file before starting Compose. Docker Desktop can leave an empty directory with that name after a failed start. Rename that directory, then copy `bandar.example.yaml` to `bandar.yaml`. |
 | Port 8088 is busy | Prefix the startup command with `BANDAR_PORT=8089` and update client URLs. |
 | APT gets a 404 | Match the repository name and suite to the configured upstream. Check for a duplicated `/ubuntu` or `/debian` suffix. |
 | APT reports a signature or expiry error | Check the system clock, archive keyring and upstream metadata. Keep signature and expiry checks enabled. |
@@ -265,10 +319,11 @@ Install `gpgv` for server-side APT verification.
 
 ```sh
 make build
-./bin/bandar serve -config configs/bandar.yaml
+./bin/bandar serve
 ```
 
-Use port **8080** in the client examples for this standalone configuration.
+The standalone binary reads `bandar.yaml` from the working directory.
+Use the [starter file](#quick-start) and port **8080** for standalone clients.
 
 ## Contributing
 
@@ -284,14 +339,16 @@ Run the checks relevant to your change.
 | `make check` | Formatting, vet, tests and race detection |
 | `make integration` | Integration tests without Go test caching |
 | `make e2e` | Local signed APT fixture with `apt-get` and `gpgv` |
-| `make benchmark` | Integration benchmarks with allocation statistics |
+| `make benchmark` | Local cache and registry benchmarks with allocation statistics |
+| `make stress` | Concurrent cold, warm and distinct requests with admission checks |
 
 The default tests use local fixtures. [Live APT verification](docs/development/LIVE_APT.md)
 is opt-in. See the [changelog](CHANGELOG.md) for release history.
 
 ## Security
 
-Follow the [security policy](SECURITY.md) to report a vulnerability privately.
+[Report a vulnerability privately](https://github.com/a1383n/bandar/security/advisories/new).
+Read the [security policy](SECURITY.md) for reporting and redaction guidance.
 
 ## License
 

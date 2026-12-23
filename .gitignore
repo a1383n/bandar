@@ -40,5 +40,6 @@ go.work.sum
 /bin/
 /data/
 /bandar
+/bandar.yaml
 
 /.github/release/node_modules/

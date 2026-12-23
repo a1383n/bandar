@@ -12,22 +12,13 @@ are pinned in the release job's lockfile and excluded from the Bandar image.
 - A `feat:`, `fix:`, `perf:`, or breaking change can produce a new beta.
   For example, a fix after `v0.1.0-beta.1` creates `v0.1.0-beta.2`.
   A documentation-only commit does not publish a release.
-- The workflow publishes `ghcr.io/a1383n/bandar:0.1.0-beta.1` for linux/amd64.
+- The [Beta 3 release](BETA.md) published `ghcr.io/a1383n/bandar:0.1.0-beta.3` for linux/amd64.
   The image label and the binary's `bandar version` report the same version.
-  GitHub package visibility determines whether clients must log in first.
+  Verify the exact tag with an anonymous pull before announcing public access.
 
-Use the published image with a Compose override alongside `compose.yaml`:
-
-```yaml
-services:
-  bandar:
-    image: ghcr.io/a1383n/bandar:0.1.0-beta.1
-```
-
-```sh
-docker compose -f compose.yaml -f compose.release.yaml pull
-docker compose -f compose.yaml -f compose.release.yaml up --no-build --wait
-```
+Use the [production guide](../production.md) with the current
+`compose.yaml`. Set `BANDAR_IMAGE` to the published digest and keep
+`bandar.yaml` outside version control. Use the Beta 4 checkout for the single-file Compose layout.
 
 The release job uses the repository's GitHub token to write the changelog
 commit, release tag and package. Repository rules must permit those bot writes.
@@ -49,5 +40,5 @@ Pull a fresh copy before testing, since the tag moves:
 docker pull ghcr.io/a1383n/bandar:dev
 ```
 
-To use it with Compose, substitute this image for the versioned image in the
-override above and run the same pull and startup commands.
+For a development trial set `BANDAR_IMAGE=ghcr.io/a1383n/bandar:dev`
+and run `docker compose up -d --no-build --wait` in a separate project.

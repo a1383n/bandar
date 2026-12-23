@@ -18,7 +18,7 @@ func TestHome(t *testing.T) {
 			t.Error("HEAD returned a body")
 		}
 		if method == "GET" {
-			for _, value := range []string{"Bandar", "Online", "APT", "Docker", "1.2.3-dev&lt;test&gt;"} {
+			for _, value := range []string{"Bandar", "Online", "APT", "Alpine apk", "Docker/OCI", "npm", "Composer 2", "1.2.3-dev&lt;test&gt;"} {
 				if !strings.Contains(w.Body.String(), value) {
 					t.Errorf("missing %q", value)
 				}

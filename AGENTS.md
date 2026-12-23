@@ -2,9 +2,17 @@
 
 ## Project
 
-Bandar (بندر) is a lightweight, protocol-aware package repository proxy and cache.
-The first target is APT for Debian and Ubuntu. Bandar focuses on the proxy/cache
-subset of Nexus Repository. Other ecosystems are roadmap candidates.
+Bandar (بندر) is a self-hosted, read-only repository proxy and cache.
+Operators configure named repositories for APT, Alpine apk, Docker/OCI,
+npm and Composer 2. Clients use their existing package managers. One Go
+process shares download limits, SQLite metadata and a local blob store.
+Compose reads the operator’s local `bandar.yaml`. See [all five types](bandar.example.yaml).
+
+Optimize for repeat installs and concurrent CI builds. Measure client
+latency, origin traffic and resource cost together. Preserve freshness,
+integrity, isolation and bounded failure under load. Hosting uploads,
+arbitrary URL forwarding and private upstream credentials are out of scope.
+
 The module is `github.com/a1383n/bandar`, with Go 1.26 as the baseline.
 Check `go.mod` for the required patch version and `go version` for the active toolchain.
 
@@ -14,11 +22,14 @@ Check `go.mod` for the required patch version and `go version` for the active to
 - [Core](internal/core/) defines cache models, protocol policy, and storage ports.
 - [Configuration](internal/config/), [gateway](internal/gateway/), [cache](internal/cache/),
   and [upstream client](internal/upstream/) implement the request path.
-- [APT policy](internal/protocols/apt/) owns repository metadata and verification.
+- [Protocol adapters](internal/protocols/) own path classification, freshness,
+  upstream constraints and protocol-specific verification. The shared registry
+  package handles archive links for npm and Composer.
+- [Performance guide](docs/performance.md) defines repeatable workloads and metrics.
 - [Storage](internal/storage/) contains filesystem blobs and the SQLite metadata index.
-- [Local configuration](configs/bandar.yaml), [Makefile](Makefile), and
+- [Local configuration](bandar.example.yaml), [Makefile](Makefile), and
   [integration tests](tests/integration/) cover typical development workflows.
-- [Architecture](docs/architecture/overview.md) explains boundaries and the proposed lifecycle.
+- [Architecture](docs/architecture/overview.md) explains boundaries and the request lifecycle.
 - [ADR 0001](docs/adr/0001-architecture.md) records the accepted architecture.
 - [Status](docs/development/STATUS.md) records verified behavior and open questions.
 - [Roadmap](docs/development/ROADMAP.md) covers milestones and release criteria.
@@ -43,7 +54,12 @@ Use source and tests as implementation evidence. Check for applicable nested
 - Keep the core independent of concrete protocol, transport, and storage adapters.
 - Preserve acyclic imports and wire concrete adapters at the command boundary.
 - Introduce interfaces at real boundaries. Define them at the consumer when practical.
-- Keep APT policy in the adapter and preserve protocol consistency through the core.
+- Keep ecosystem rules in adapters. Test equivalent requests sharing a fill
+  and distinct repositories or trust policies staying isolated. Keep registry
+  link rendering per request and signed archive bytes unchanged.
+- For hot path changes compare warm hits, cold fills and saturation with
+  the same payload and concurrency. Report errors and refused work alongside
+  latency and allocations. Avoid per-artifact metric labels.
 - Publish complete artifacts only after required validation. Publish metadata references
   only after the referenced blob is safely available.
 - Preserve signed upstream metadata byte-for-byte. Honor signature and checksum
@@ -114,7 +130,7 @@ only when its specific workflow is needed. Load linked references on demand.
 | Diagnose an APT Hash Sum mismatch or change archive handling | `$bandar-apt` |
 | Investigate high memory usage or other resource regressions | `$bandar-performance` |
 | Review unsafe redirect behavior or another trust boundary | `$bandar-security` |
-| Design an OCI adapter or change an architectural boundary | `$bandar-architecture` |
+| Design a repository adapter or change an architectural boundary | `$bandar-architecture` |
 | Fix a SQLite GC race or change storage lifecycle | `$bandar-storage` |
 | Design verification, diagnose tests, or assess coverage | `$bandar-testing` |
 | Change release automation, prepare a release, or recover publication | `$bandar-release` |

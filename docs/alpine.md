@@ -6,14 +6,14 @@ keyring. See [ADR 0007](adr/0007-alpine.md).
 
 ## Start Bandar
 
-Merge the repository entry from [configs/alpine.yaml](../configs/alpine.yaml)
+Merge the repository entry from [bandar.example.yaml](../bandar.example.yaml)
 into your existing configuration and restart Bandar. For a separate local
 test from a Linux checkout, run
 
 ```sh
 make build
 BANDAR_DATA="$(mktemp -d)" BANDAR_LISTEN=127.0.0.1:18088 \
-  ./bin/bandar serve -config configs/alpine.yaml
+  ./bin/bandar serve -config bandar.example.yaml
 ```
 
 ```yaml

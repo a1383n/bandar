@@ -1,44 +1,41 @@
 # Roadmap
 
-Bandar aims to deliver Debian and Ubuntu packages through a small, reliable
-proxy cache that operators can deploy as one binary. See [status](STATUS.md)
-for implemented behavior.
+Bandar focuses on read-only repositories for shared build and installation
+traffic. [Status](STATUS.md) records implemented behavior. The priorities
+below describe work to validate before wider deployment.
 
-## First release goals
+## 1. Measure repeated builds
 
-1. Verify the filesystem blob store and define publication, durability, and
-   reader lifetime guarantees. Implement the SQLite index and recovery policy.
-2. Add configured repository routing, a bounded upstream HTTP client, and
-   streaming cache orchestration with conditional revalidation.
-3. Implement APT classification, byte-preserving signed metadata delivery,
-   generation-aware integrity, and explicit freshness and outage behavior.
-4. Verify Debian and Ubuntu client compatibility, document configuration and
-   known limitations, and produce release artifacts.
+- Compare direct access, cold fills, warm installs and expired metadata with
+  the [same client workload](../performance.md). Report p95 and p99 latency,
+  successful bytes per second, upstream traffic, errors and resident memory.
+- Run a mixed workload with many small metadata requests alongside large
+  OCI layers. Track refused work per repository and time until recovery.
+- Observe storage growth and cleanup over a complete retention cycle.
+  Verify that a busy instance can reclaim space after load subsides.
 
-## MVP acceptance
+## 2. Verify client compatibility
 
-- APT clients update and install against deterministic Debian and Ubuntu-shaped
-  fixtures with normal signature verification enabled.
-- Cache hits, misses, revalidation, mirror rollovers, digest mismatches, and
-  upstream outages have documented, tested outcomes.
-- Interrupted writes, concurrent requests, and recovery preserve integrity.
-- Repository isolation, outbound request restrictions, and resource limits have
-  verification evidence. Required offline behavior and trust mode are documented.
-- Operators can build, configure, run, and upgrade a single binary with local
-  storage. Release documentation records compatibility and operational limits.
+| Repository | Next evidence |
+| --- | --- |
+| APT | Observe a real mirror rollover with signed metadata and by-hash requests. |
+| Alpine | Repeat signed installs and upgrades on native ARM64 and additional mirrors. |
+| Docker / OCI | Pull a complete multi-platform image from Docker Hub and verify layer digests on repeat pulls. |
+| npm | Replay real lockfiles across npm, Yarn Classic, pnpm and Bun with empty client caches. |
+| Composer 2 | Test large dependency trees and record direct source fallbacks and archive hosts. |
 
-## Later work
+## 3. Prove recovery and upgrades
 
-Extend [Alpine](../alpine.md) verification to native ARM64 and additional
-mirror configurations. Keep client signature verification enabled.
+Exercise interrupted writes, storage exhaustion and shared-blob cleanup
+under load. Reopen a stopped cache after each supported upgrade, verify
+known artifacts and rehearse rollback from a matching snapshot. Check
+[release artifacts](RELEASES.md), image version, licenses and vulnerability
+scan results for each advertised platform.
 
-Validate the [Docker proxy preview](plans/docker-proxy.md) against Docker Hub.
-Expand [npm and Composer preview](../registries.md) coverage with real project
-lockfile migrations and large dependency trees. Evaluate PyPI, Maven, Go Modules, NuGet, and RPM
-independently after APT validation. Each adapter needs its own consistency and
-trust assessment.
+## Scope of future adapters
 
-## Non-goals
-
-Full Nexus parity, hosted registries, distributed caching, mandatory external
-services, and speculative protocol implementations are outside the MVP.
+Evaluate candidates such as PyPI, Maven, Go Modules, NuGet and RPM
+independently. Require a concrete client workload, routing and freshness
+rules, a trust model and tests for corrupt content and unavailable origins.
+These are candidates only. Hosted publishing, arbitrary URL forwarding
+and a distributed storage cluster are outside the current scope.

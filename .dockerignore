@@ -5,6 +5,5 @@
 !cmd/**
 !internal/
 !internal/**
-!configs/
-!configs/bandar.yaml
+!bandar.example.yaml
 !Dockerfile

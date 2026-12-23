@@ -1,6 +1,7 @@
 # Monitoring Bandar
 
-Bandar exports Prometheus text at `/metrics`. The endpoint includes repository
+The **Bandar · Repository Proxy and Cache** dashboard covers all configured
+repositories. Bandar exports Prometheus text at `/metrics`. The endpoint includes repository
 names and runtime details. Restrict it to the monitoring network. No Grafana
 or Prometheus process is required to run the proxy.
 
@@ -46,3 +47,32 @@ Methods outside GET, HEAD and POST are grouped under OTHER.
   successful exclusive sweeps.
 - CPU is shown in cores. Resident memory uses Linux procfs. Build identity
   includes the binary version, Go toolchain and target OS/architecture.
+
+## Workload queries
+
+Use a single instance when comparing two builds. The first query shows
+estimated bytes served from fresh or stale cache entries per second.
+
+```promql
+sum by (instance, repository) (rate(bandar_repository_cache_served_bytes_total[5m]))
+```
+
+For the fraction of fresh lookups among hits and misses, use the same
+time window for both counters. No lookups means the ratio is undefined.
+
+```promql
+sum by (instance, repository) (rate(bandar_repository_hits_total[5m]))
+/
+sum by (instance, repository) (rate({__name__=~"bandar_repository_(hits|misses)_total"}[5m]))
+```
+
+Handler p95 in seconds includes response delivery. The upstream histogram
+stops at headers. Subtracting these percentiles cannot isolate disk time.
+
+```promql
+histogram_quantile(0.95, sum by (instance, le) (rate(bandar_http_request_duration_seconds_bucket[5m])))
+```
+
+Compare `increase(bandar_coalesced_total[5m])` with upstream attempts
+during a burst. Published bytes omit failed and bypassed transfers. See
+[the workload procedure](../docs/performance.md) for controlled comparisons.

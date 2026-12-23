@@ -1,18 +1,43 @@
 # Project status
 
+## Local repository configuration
+
+The [copy-once setup](../../README.md#quick-start) uses a Git-ignored
+`bandar.yaml` for both the standalone CLI and `compose.yaml`. [Production](../production.md)
+and [pilot](PILOT.md) deployments share the same template. Use separate
+projects and volumes. See the [migration plan](plans/single-config.md).
+
+## Release baseline
+
+[Beta 4 migration](BETA.md) covers the single-file setup. The digest below
+applies only to Beta 3.
+
+[Beta 3](https://github.com/a1383n/bandar/releases/tag/v0.1.0-beta.3)
+includes all five [repository types](../../README.md#supported-repositories).
+Compose reads the operator’s local `bandar.yaml`. See the [pilot configuration](../../bandar.example.yaml)
+for the combined setup and [measurements](../performance.md) for the local
+benchmark method. The [documentation refresh](plans/repository-docs.md)
+separates historical measurements from current guidance.
+
+The [release run](https://github.com/a1383n/bandar/actions/runs/51187696206)
+passed verification, image and publication jobs. The Linux amd64 image
+`ghcr.io/a1383n/bandar:0.1.0-beta.3` has digest
+`sha256:62dfb2950e2a48b367dd6d0c6dbef9b6c6b79a7a851775f4ac64d98b8df9d81d`.
+The local upgrade rehearsal used the Beta 2 candidate cache, read it without
+the origin and restored its snapshot. Verify anonymous image pulls during [public launch](MAINTAINERS.md#public-launch-checks).
+
 ## Dependencies after the pilot build
 
 [Dependabot updates 1–7](plans/dependabot-1-7.md) keep Go 1.26.12 as the
 module baseline. Docker builds use Go 1.27.5 and Alpine 3.25. SQLite now
 uses go-sqlite3 v0.39.0 with go-sqlite3-wasm/v6. The original local pilot
-archive predates these changes. Use the [pilot image override](PILOT.md) for Beta 3.
+archive predates these changes. Build a fresh image for updated trials.
 
 ## Local beta 2 candidate
 
 The [pilot guide](PILOT.md) covers isolated deployment and rollback.
 [Local checks](plans/beta-2-pilot.md) include online vulnerability scans,
-seven upstream probes and a beta.1 upgrade rehearsal. Publication and
-long-running field validation remain pending.
+seven upstream probes and a beta.1 upgrade rehearsal. Long-running field validation remains pending.
 
 ## Alpine preview
 
@@ -44,21 +69,23 @@ metadata for @types/lodash returned HTTP 200.
 Integration checks cover concurrent downloads, wrong SHA-512, path and host
 rendering, stale digest fallback, and refusal of stale metadata. The fixture
 uses synthetic packages. Full project migrations, isolated network enforcement,
-long-running load and memory profiling remain open. No release was published.
+long-running load and memory profiling remain open.
 
 The [contribution guide](../../CONTRIBUTING.md), [support guide](../../SUPPORT.md)
 and [security policy](../../SECURITY.md) cover public participation.
 GitHub issue forms, a pull request template and weekly Dependabot checks
-are configured in the repository. Private reporting requires a separate
-GitHub setting. See the [maintainer checklist](MAINTAINERS.md).
+are configured in the repository. Use the [private security report](../../SECURITY.md) for vulnerabilities.
+See the [maintainer checklist](MAINTAINERS.md) for launch checks.
 
-See [unreleased beta notes](BETA.md) and [short compatibility checks](plans/beta-check.md).
+See [beta notes](BETA.md) and [short compatibility checks](plans/beta-check.md).
 
 APT now checks both SHA256 and SHA512 records for duplicate entries, malformed
 digests and inconsistent sizes before selecting the strongest index digest.
 See the [local rehearsal and remaining checks](plans/beta-check.md#final-local-rehearsal).
 
-GET / serves an embedded status page with the running version. Automated probes continue to use /healthz and /readyz.
+GET / shows the running version and the five supported repository types.
+The active routes depend on the loaded configuration. Automated probes continue to use /healthz and /readyz.
+
 ## Monitoring
 
 The [monitoring guide](../../monitoring/README.md) covers 51 Prometheus families
@@ -68,7 +95,7 @@ and a Grafana dashboard. See [checks](plans/metrics.md).
 
 [Findings and measurements](plans/reliability-review.md) cover cache repair,
 loopback Compose defaults, bounded burst handling and failure recovery.
-Use `make stress` for local bursts. The current process measured about 31 MiB
+Use `make stress` for local bursts. That build measured about 31 MiB
 idle after startup. The older measurements below predate this change.
 
 ## Docker proxy preview
@@ -76,16 +103,16 @@ idle after startup. The older measurements below predate this change.
 Optional Docker origins serve read-only pulls alongside APT. See the
 [operator guide](PROXY_PREVIEW.md) and [development checks](plans/proxy-preview.md).
 [Verification and limits](plans/docker-proxy.md) include a local Docker
-Engine pull. Live Docker Hub compatibility remains unverified.
+Engine pull. A Docker Hub manifest probe passed. Full live layer pulls remain open.
 
 ## Development preview
 
-The CLI serves configured APT repositories. Unit and integration tests verify
+The CLI serves configured repositories through a shared cache. Unit and integration tests verify
 filesystem publication, SQLite persistence, concurrent miss coalescing, HTTP
 range and HEAD responses, repository path and redirect restrictions, revalidation,
 negative caching, and shared blob retention. The local APT client test exercises
 signed metadata, update, package download, and repeat download with the origin
-offline. The binary reports `0.1.0-dev`.
+offline. The default source build reports `0.1.0-dev`.
 
 Optional HTTP, HTTPS and SOCKS5 outbound proxy routing is configurable through
 YAML or environment variables. Domain exclusions retain direct dialing.
@@ -116,8 +143,7 @@ fix, documentation-only changes, and the version embedded in the amd64 image.
   limit covers blobs and staged writes. SQLite files and verifier scratch
   files are outside that accounting. Process interruption, staging ENOSPC and v1 migration have regression
   tests. Device-level failures and busy-service GC still need broader tests.
-- The multi-platform image workflow is unverified here. The public Go
-  vulnerability database endpoint returned HTTP 403 in this environment.
+- Automated publication targets Linux amd64. Native ARM64 validation remains open.
 
 ## Earlier APT verification
 
@@ -129,25 +155,11 @@ the example config. Docker Compose started the service as UID 65532 and
 reported it healthy on port 8088. The image contained the CA bundle
 and gpgv, and Docker reported a size of 32.9 MB.
 
-## Security update
+## Scan history
 
-Go 1.26.12 addresses the standard-library advisories reported for Go 1.26.8.
-The module minimum, CI toolchain selection and Docker builder use
-Go 1.26.12. The remaining module-level Windows advisory GO-2026-5024 was
-addressed by updating golang.org/x/sys to v0.44.0.
-
-Vet, race tests and the local APT end-to-end tests passed on the updated
-versions. The govulncheck source scan found no vulnerabilities using a local
-index of 4,999 OSV entries from the Go advisory repository at `f764e30`.
-The CI scan still uses the public advisory endpoint.
-
-The Dockerfile selects its base images by the `golang:1.26.12-alpine` and
-`alpine:3.23` version tags, uses their CA trust stores, and reuses the Go
-compilation cache across builds. Compose configuration validation passed.
-Image build verification was blocked by local Docker access permissions.
-
-Compose defaults to the published `ghcr.io/a1383n/bandar:dev` image. The CI
-smoke test sets `BANDAR_IMAGE=bandar:local` to exercise a build from source.
+The online Go source scan passed for the dependency update. See the
+[verification notes](plans/dependabot-1-7.md). Repeat the scan on new
+revisions. Compose defaults to `bandar:local`. CI tests a local source build.
 
 ## Live APT verification
 
@@ -165,6 +177,9 @@ the revised index, and downloaded the package. Live mirror rollover has not
 yet been observed.
 
 ## Measurements
+
+Historical results below predate the SQLite driver upgrade. For a newer
+reference and workload descriptions see [performance](../performance.md).
 
 On linux/amd64, Intel Core i7-8700K, Go 1.26.8, a temporary local storage
 directory and loopback fixtures, the 200 ms benchmark runs measured:
@@ -184,5 +199,5 @@ open. These measurements do not establish production throughput or image size.
 
 ## Next release task
 
-Observe a live mirror rollover and expand storage failure tests.
-Run the multi-platform image build and vulnerability checks, then evaluate the SQLite runtime against memory and throughput goals.
+Follow the [roadmap](ROADMAP.md) for mixed workloads, client coverage,
+storage recovery and upgrade validation.

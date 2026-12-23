@@ -4,7 +4,7 @@ set -eu
 branch=v$(cut -d. -f1,2 /etc/alpine-release)
 apk --version
 export BANDAR_DATA=/tmp/bandar-live
-"${BANDAR_TEST_BINARY:-/src/bin/alpine-test}" serve -config /src/configs/alpine.yaml 2>/tmp/bandar.log &
+"${BANDAR_TEST_BINARY:-/src/bin/alpine-test}" serve -config /src/bandar.example.yaml 2>/tmp/bandar.log &
 pid=$!
 trap 'kill "$pid" || true; cat /tmp/bandar.log' EXIT
 for n in $(seq 1 30); do

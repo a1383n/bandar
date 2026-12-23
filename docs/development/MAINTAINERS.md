@@ -1,25 +1,30 @@
 # Maintainer checklist
 
-Use this checklist when opening the repository to contributors and before
-publishing a beta. The items below describe checks to perform. Repository
-files alone cannot enable account or organization settings.
-
 ## Before public access
 
-- Review tracked files, Git history, CI logs and existing packages for secrets,
-  private endpoints and material without redistribution rights. Revoke exposed
+- Review tracked files, Git history, commit email addresses, Actions logs,
+  issues, pull requests and packages for sensitive data. Revoke exposed
   credentials before publication. Verify third-party notices for shipped artifacts.
-- Confirm the default branch is `dev`. Enable Issues and check the bug and
-  feature forms, blank questions and support links from a contributor account.
-- Enable private vulnerability reporting and test the link in
-  [SECURITY.md](../../SECURITY.md). Provide a monitored private contact if
-  unavailable. Confirm a separate route for conduct concerns.
-- Review Actions permissions, untrusted fork approvals and package visibility.
-  Ensure fork pull requests receive no publishing credentials. Enable dependency
-  alerts and secret scanning where available.
-- Consider requiring pull requests and the CI verification and image jobs on
-  protected branches. Check how rules on `master` affect the release workflow's
-  changelog commit and tag creation before enforcing them.
+- Confirm `dev` as the default branch. Publish the current README, community
+  policies and issue forms on that branch. Keep published release tags intact.
+- Review Actions permissions and fork approvals. Keep the default workflow
+  token read-only. Restrict publishing credentials to trusted branch pushes.
+- Review branch protections for `dev` and `master`. Keep the release bot's
+  changelog commit and tag creation compatible with the rules.
+
+## Public launch checks
+
+- Enable private vulnerability reporting under GitHub Advanced Security.
+  Test the [private report form](https://github.com/a1383n/bandar/security/advisories/new)
+  from a contributor account without submitting a report.
+- Enable dependency alerts, secret scanning and push protection. Review
+  existing findings and assign notification owners.
+- Check Issues, bug and feature forms, blank questions, the [support guide](../../SUPPORT.md)
+  and the [conduct reporting route](../../CODE_OF_CONDUCT.md).
+- Set the GHCR package visibility to public. From a clean Docker configuration,
+  pull the exact [release image](RELEASES.md) and compare the version and
+  digest with the [release record](STATUS.md#release-baseline).
+- Confirm anonymous access to the source, license and GitHub pre-release.
 
 ## Triage and review
 

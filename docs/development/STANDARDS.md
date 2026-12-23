@@ -25,6 +25,14 @@ repository isolation, and validation rules at the relevant trust boundaries.
 Use structured logs with operation and outcome. Bound metrics label cardinality
 and keep raw paths, credentials, and arbitrary query strings out of telemetry.
 
+## Repository performance
+
+For a new adapter, document route selection, metadata lifetime, archive
+identity, signature ownership and allowed download hosts. Include a cold
+install, a warm repeat with an empty client cache and an upstream failure.
+For changes to shared work, use the [workload guide](../performance.md)
+and report the effect on unrelated repositories under concurrent load.
+
 ## Verification and change records
 
 Follow the test placement and determinism rules in [AGENTS.md](../../AGENTS.md).

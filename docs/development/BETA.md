@@ -1,4 +1,18 @@
-# Beta 3 release notes
+# Beta 4 release notes
+
+Compose now requires a local `bandar.yaml`. Before updating, copy your
+active configuration outside the checkout and back up the stopped volume.
+Restore the configuration as `bandar.yaml` in the project root. Retain the
+previous Compose project name to reuse the volume. The pilot overlay was
+removed. Use `BANDAR_IMAGE` instead of `BANDAR_PILOT_IMAGE` and explicitly
+select the release image. The default image is now `bandar:local`.
+
+For new installs copy [the starter](../../bandar.example.yaml), remove
+unused repositories and follow the [deployment guide](../production.md).
+The starter includes all five types. There is no storage schema change.
+For rollback restore the previous image, Compose files and matching backup.
+
+## Beta 3 release notes
 
 Beta 3 includes the seven dependency updates after v0.1.0-beta.2.
 Docker builds use Go 1.27.5 and Alpine 3.25. The Go module baseline
@@ -6,17 +20,17 @@ remains 1.26.12. The SQLite driver moves to 0.39.0 with its new WASM
 dependency. YAML moves to 3.0.6 and x/sys to 0.51.0. Release checks
 use QEMU action 4.4.0 and Buildx action 4.4.1.
 
-Use the [pilot guide](PILOT.md) to select the published Linux amd64
+Use the [deployment guide](../production.md) to select the published Linux amd64
 image. Back up the entire stopped cache before upgrading. No Bandar
 schema changes are included. Restore the matching beta.2 snapshot
 and image if rollback is needed.
 
 ## Beta 2 background
 
-Since v0.1.0-beta.1 the development tree includes read-only public Docker
+Beta 2 introduced read-only public Docker
 registries, public npm and Composer 2 proxies, Alpine repositories,
 verified file recovery, optional refresh and cache administration.
-The [local pilot](PILOT.md) uses 0.1.0-beta.2-rc.1 and binds to loopback.
+The [pilot guide](PILOT.md) covers isolated validation on loopback.
 
 - Alpine preserves signed index and package bytes for apk verification.
   Encoded responses are rejected. Keep apk signature checks enabled.
@@ -37,7 +51,7 @@ is Linux amd64. ARM64 remains under evaluation.
 ## Install and operate
 
 Follow the [pilot guide](PILOT.md) for an isolated installation.
-For a field trial, start with [the sample](../../configs/pilot.yaml),
+For a field trial, start with [the sample](../../bandar.example.yaml),
 set a persistent private data directory such as /var/lib/bandar and use the
 actual registry hostname. Keep the listener on loopback behind TLS. Replace
 example origins with approved ones. Mount distribution keyrings read-only
@@ -72,4 +86,4 @@ or archive verification to troubleshoot.
 ## Release gate
 
 [Pilot evidence](plans/beta-2-pilot.md). Pushes to dev may publish a dev
-image. Master pushes can publish a beta. Neither is part of this local check.
+image. Master pushes can publish a beta. See [release verification](STATUS.md#release-baseline).

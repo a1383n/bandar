@@ -1,33 +1,37 @@
-# Security
+# Security policy
 
 ## Report a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/a1383n/bandar/security/advisories/new)
-if enabled. Otherwise, check the [maintainer profile](https://github.com/a1383n)
-for a private contact method. If none is available, open a blank issue asking
-only for a private contact channel. Keep technical details, affected endpoints
-and logs out of public issues, discussions and pull requests.
+[Report a vulnerability privately through GitHub](https://github.com/a1383n/bandar/security/advisories/new).
 
-Include the affected release or commit, installation method, required
-configuration, expected behavior, observed impact and a minimal reproduction
-using synthetic data. Remove credentials, tokens, private URLs, client
-identifiers and archive signing material. Allow time for investigation and
-coordinate disclosure with the maintainer.
+Keep vulnerability details out of public issues, discussions and pull
+requests. Share a minimal reproduction with synthetic data. Include the following details.
+
+- The exact release, image digest or commit and the affected repository type.
+- The deployment method, client version and relevant settings.
+- Steps to reproduce, expected behavior, observed impact and scope.
+
+Remove credentials, tokens, private URLs, client identifiers and signing
+material. Coordinate disclosure with the maintainers in the private report.
+Use [support](SUPPORT.md) for ordinary setup and performance questions.
 
 ## Version information
 
-Include the image digest or commit when using the moving `dev` tag.
-For a beta, include its exact version. See the [release guide](docs/development/RELEASES.md)
-and [changelog](CHANGELOG.md). There is no published backport schedule.
+Bandar is in beta. Report the exact version from `bandar version` or the
+service page. For the moving `dev` image, include its digest or source
+commit. See [releases](https://github.com/a1383n/bandar/releases) and the
+[release guide](docs/development/RELEASES.md). There is no published
+backport schedule.
 
 ## Deployment boundaries
 
-Bandar serves configured APT and [Alpine](docs/alpine.md) origins and optional public Docker, npm and
-Composer registries. See [registry boundaries](docs/registries.md#operation-and-limits)
-for external archive hosts and checksum coverage.
-Alpine clients authenticate the original bytes. Keep trusted apk keys and
-signature checks enabled even for cache hits.
-Keep proxy and metrics endpoints behind a network
-access boundary, keep its data directory private, and preserve APT verification
-on every client. See the [deployment and trust model](README.md#cache-and-trust)
-for keyrings, upstream networking, and limitations.
+- Restrict client access at the network or TLS reverse proxy. Repository
+  names and host routes select configured public origins. Keep administration,
+  metrics and the cache directory private.
+- Preserve APT and [Alpine](docs/alpine.md) signature verification on clients.
+  A cache hit or local SHA-256 identifier alone cannot authenticate a package.
+- Review [registry download hosts and checksum coverage](docs/registries.md#operation-and-limits)
+  for npm and Composer. Keep upstream TLS verification enabled.
+
+See the [deployment and trust model](README.md#cache-and-trust) for
+keyrings, outbound proxies and storage limits.
