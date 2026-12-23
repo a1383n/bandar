@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/a1383n/bandar/blob/dev/SUPPORT.md
     about: Find setup instructions and learn what to include in a question.
   - name: Report a security concern privately
-    url: https://github.com/a1383n/bandar/blob/dev/SECURITY.md
-    about: Read the security policy before sharing any details.
+    url: https://github.com/a1383n/bandar/security/advisories/new
+    about: Send a private vulnerability report to the maintainers.

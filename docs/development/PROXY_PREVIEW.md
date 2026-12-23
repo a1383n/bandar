@@ -1,19 +1,17 @@
-# APT and Docker development build
+# Repository controls and Docker routing
 
-This development snapshot adds public Docker pulls, host routing, anonymous
-Bearer tokens, optional refresh jobs, cache controls and repository counters.
-Existing APT configurations and SQLite schema v2 remain usable. Stop the
-previous process before opening its data directory. For isolated tests use
-the [preview configuration](../../configs/preview.yaml) and a separate data
-directory. Remove new YAML fields and Docker entries before downgrading.
-Keep a backup before testing against real data.
+The examples use the [APT and Docker preview](../../configs/preview.yaml).
+Review its third-party origins before sending traffic. For all five types
+see the [pilot configuration](../../configs/pilot.yaml). Use a separate data
+directory and run only one example at a time on port 18088.
 
 ## Try it locally
 
 From the source root, run the development binary on Linux amd64.
 
 ```sh
-bin/0.1.0-dev/bandar-linux-amd64 serve -config configs/preview.yaml
+make build
+./bin/bandar serve -config configs/preview.yaml
 ```
 
 From another terminal, check readiness, pull an image, and inspect the

@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For suspected vulnerabilities, use [private reporting](https://github.com/a1383n/bandar/blob/dev/SECURITY.md).
+        For suspected vulnerabilities, use [private reporting](https://github.com/a1383n/bandar/security/advisories/new).
         Remove tokens, credentials, private URLs and identifying information.
   - type: input
     id: version
@@ -31,7 +31,7 @@ body:
     id: outcome
     attributes:
       label: Expected and actual behavior
-      description: Include the HTTP status and cache_result if available.
+      description: For HTTP requests, include the status code and cache_result. Redact sensitive details.
     validations:
       required: true
   - type: textarea

@@ -1,6 +1,6 @@
 ## What changes and why?
 
-<!-- Link the issue if applicable. Describe the user-visible result and the previous behavior. -->
+<!-- Link related issues. Describe the user-visible result and the previous behavior. -->
 
 ## Verification
 
@@ -8,10 +8,10 @@
 
 ## Operator impact
 
-<!-- Note configuration, stored data, rollback, resource limits or trust changes. Write "None" if unchanged. -->
+<!-- Note configuration, stored data, rollback, resource limits or trust changes. Use "None" for no operator impact. -->
 
 ## Review checklist
 
 - [ ] I checked the diff for unrelated changes, credentials and private data.
-- [ ] I added tests for changed behavior and failure paths where applicable.
-- [ ] I updated affected examples and documentation where applicable.
+- [ ] I covered behavior changes and failure paths with tests or explained the scope above.
+- [ ] I reviewed affected examples and documentation.

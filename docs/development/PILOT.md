@@ -1,5 +1,9 @@
 # Bandar 0.1.0-beta.2-rc.1 field trial
 
+For the published [Beta 3 Compose setup](https://github.com/a1383n/bandar/blob/v0.1.0-beta.3/docs/development/PILOT.md),
+use the Compose file from that tag. For a combined source build see
+[the operator guide](../README.md#try-all-five-repository-types).
+
 This is a local working-tree candidate based on a16077a, not a published
 GitHub release. The image is for Linux amd64. The standalone binaries are
 for Linux amd64 and arm64. ARM64 was exercised through emulation only.

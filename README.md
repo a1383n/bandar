@@ -4,23 +4,53 @@
 [![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Bandar is a lightweight, self-hosted cache for Debian, Ubuntu and Alpine Linux packages.**
-When several machines install the same package, Bandar downloads it on demand
-and serves subsequent requests from local storage while the entry is fresh.
-Preview support includes public Docker pulls and
-[npm and Composer 2 registries](docs/registries.md).
+**One shared cache for packages, container images and application dependencies.**
 
-[Quick start](#quick-start) · [APT clients](#configure-apt-clients) · [Docker pulls](#docker-pull-through-proxy-preview) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing)
+Bandar is a self-hosted repository proxy for **APT, Alpine apk, Docker/OCI,
+npm and Composer 2**. Your developers and CI runners keep using their usual
+tools. When several clients request the same public artifact, Bandar can
+share one upstream download and serve fresh copies from local storage.
 
-- **Shared downloads** let concurrent clients reuse one upstream fetch.
-- **Bounded storage** combines a local SHA-256 blob store, a SQLite index and automatic garbage collection.
-- **APT compatibility** preserves signed metadata and supports optional server-side verification with `gpgv`.
+[Documentation](docs/README.md) · [Quick start](#quick-start) · [Client setup](#supported-repositories) · [Configuration](#configuration) · [Performance](docs/performance.md) · [Architecture](docs/architecture/overview.md) · [Troubleshooting](#troubleshooting)
 
-Bandar runs as a single Go binary on Linux. It caches requested content, so
-a new installation needs upstream access. See the [architecture](docs/architecture/overview.md)
-and [current limitations](docs/development/STATUS.md) before deploying.
+## Supported repositories
+
+| Repository | Client | Example route | Guide |
+| --- | --- | --- | --- |
+| APT | apt, apt-get | `/repositories/debian/` | [Debian and Ubuntu](#configure-apt-clients) |
+| Alpine | apk | `/repositories/alpine/` | [Indexes and packages](docs/alpine.md) |
+| Docker / OCI | Docker Engine | `/v2/` | [Pulls and routing](#docker-pull-through-proxy-preview) |
+| npm | npm, Yarn Classic, pnpm, Bun | `/repositories/npm/` | [Registry and lockfiles](docs/registries.md) |
+| Composer | Composer 2 | `/repositories/composer/` | [Metadata and archives](docs/registries.md) |
+
+The [combined configuration](configs/pilot.yaml) runs all five types in
+one process, each with its own upstream policy. Alpine, Docker/OCI, npm
+and Composer 2 are in preview. The service supports public reads. Publishing,
+private registries and arbitrary URL forwarding are outside its scope.
+
+## What changes on a repeat build?
+
+- **Cold cache.** The first request needs upstream access. Concurrent
+  requests for the same object can share one download. Distinct downloads
+  compete for a bounded number of slots.
+- **Warm cache.** Fresh files are served locally. Identical bytes can share
+  disk space even when repository entries have different expiry times.
+- **Expired entry.** A revalidation can still contact the origin. A warm
+  cache alone cannot guarantee an offline build.
+
+One Linux binary uses SQLite and a local SHA-256 blob store. Measure
+[upstream bytes, latency and saturation](docs/performance.md) before
+tuning concurrency. Review [deployment limits](docs/development/STATUS.md)
+before moving shared runners.
 
 ## Quick start
+
+Choose a setup for your environment.
+
+- **All five repository types** — [Run the combined setup](docs/README.md#try-all-five-repository-types)
+  on port 18088 and test each route.
+- **Docker Compose** — Follow the steps below for the [default Debian and Ubuntu repositories](configs/bandar.yaml)
+  on port 8088. Add other repositories using the [client guides](#supported-repositories).
 
 Use a POSIX shell with Git, Docker Compose v2 with `--wait` support, and curl.
 This builds the development branch locally and starts Bandar on loopback.
@@ -109,7 +139,7 @@ In [configs/bandar.yaml](configs/bandar.yaml), add this entry under the existing
     upstream: https://registry-1.docker.io
 ```
 
-If Bandar is already running, reload the configuration.
+Restart the running Compose service to load the configuration.
 
 ```sh
 docker compose restart bandar
@@ -136,7 +166,7 @@ Push, delete, tag listing and private images are unsupported.
 Use the [registry example](configs/registries.yaml) for a separate instance
 or add its repositories to your configuration. Both proxies support path
 routing, optional dedicated hosts and an explicit public URL for TLS proxies.
-The default Compose configuration remains APT-only.
+The [combined example](configs/pilot.yaml) runs both registries alongside APT, Alpine and Docker/OCI.
 
 See the [client and migration guide](docs/registries.md) for npm, Yarn
 Classic, pnpm, Bun and Composer 2. Public metadata and package archives
@@ -218,8 +248,9 @@ Bandar serves configured public repositories to clients on a trusted network.
 Use a TLS-terminating reverse proxy and network or client access controls if
 exposing it beyond that boundary. It accepts fixed origins, verifies upstream
 HTTPS certificates, checks actual dial addresses, and rejects client-controlled
-origin URLs. Cross-origin redirects are blocked except for selected HTTPS
-Docker Hub blob delivery hosts. Private or authenticated artifact
+origin URLs. Protocol adapters constrain cross-origin downloads. Docker blob redirects
+and registry archive links have separate destination rules. See the
+[registry policy](docs/adr/0006-registry-links.md). Private or authenticated artifact
 sharing is outside the deployment model. Keep the data directory and its parents
 under operator control and use a local filesystem with hard links and file sync.
 
@@ -284,14 +315,16 @@ Run the checks relevant to your change.
 | `make check` | Formatting, vet, tests and race detection |
 | `make integration` | Integration tests without Go test caching |
 | `make e2e` | Local signed APT fixture with `apt-get` and `gpgv` |
-| `make benchmark` | Integration benchmarks with allocation statistics |
+| `make benchmark` | Local cache and registry benchmarks with allocation statistics |
+| `make stress` | Concurrent cold, warm and distinct requests with admission checks |
 
 The default tests use local fixtures. [Live APT verification](docs/development/LIVE_APT.md)
 is opt-in. See the [changelog](CHANGELOG.md) for release history.
 
 ## Security
 
-Follow the [security policy](SECURITY.md) to report a vulnerability privately.
+[Report a vulnerability privately](https://github.com/a1383n/bandar/security/advisories/new).
+Read the [security policy](SECURITY.md) for reporting and redaction guidance.
 
 ## License
 

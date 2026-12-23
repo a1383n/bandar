@@ -4,13 +4,17 @@
 
 ## Context
 
-Bandar is a lightweight, high-performance, protocol-aware caching proxy for package repositories.
-
-The architecture must support multiple repository ecosystems while maintaining minimal resource consumption and operational simplicity.
+Build hosts often download the same packages and layers. Operators need
+one service they can run on a small Linux host. Repositories differ in
+how they authenticate content, locate archives and expire metadata.
+Sharing a file must never transfer trust between repositories.
 
 ## Decision
 
-Bandar will adopt a modular monolith architecture with the Ports and Adapters pattern.
+Use a modular monolith with ports and adapters. The command assembles
+the gateway, protocol policies, cache engine, transport and local storage.
+Adapters decide what a request means. The shared engine coordinates work
+and publication. See the [request flow](../architecture/overview.md).
 
 ## Principles
 
@@ -36,4 +40,13 @@ Bandar will adopt a modular monolith architecture with the Ports and Adapters pa
 
 ## Consequences
 
-New protocols and storage implementations can be introduced independently without rewriting the core engine.
+One process can share download slots and deduplicate blobs across
+repositories without a separate coordination service. Shared resources
+also couple workloads. A burst of distinct downloads can delay or reject
+other work. One process owns the data directory. Additional instances
+need their own storage.
+
+An adapter must define cache identity, mutable and immutable paths,
+validation, destination restrictions and failure behavior before reuse
+of the common engine is safe. Evaluate changes using [repeat installs
+and concurrent workloads](../performance.md).

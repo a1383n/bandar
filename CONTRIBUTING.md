@@ -43,9 +43,10 @@ The first build may download modules. The default tests use local fixtures.
 | Area | Additional checks |
 | --- | --- |
 | Request routing, cache or storage | Run `make integration`. Exercise failures, cancellation and restart where relevant. |
-| APT or client-visible cache behavior | Run `make e2e` with `apt-get` and `gpgv`. Preserve the [signed fixture](tests/fixtures/apt/README.md) byte for byte. |
+| Repository adapters | Test fresh and expired entries, destination rules, incorrect bytes and a real client where possible. See [Alpine](docs/alpine.md) and [registry fixtures](docs/registries.md). |
+| APT | Run `make e2e` with `apt-get` and `gpgv`. Preserve the [signed fixture](tests/fixtures/apt/README.md) byte for byte. |
 | Container or configuration | Run `docker compose config --quiet` and the [Compose quick start](README.md#quick-start) from your checkout. |
-| Performance | Compare `make benchmark` before and after on the same machine and report allocations. |
+| Performance | Follow the [workload guide](docs/performance.md). Report latency, allocations, failures and upstream work on both revisions. |
 
 Keep network-dependent checks [opt-in](docs/development/LIVE_APT.md).
 Use temporary data directories and synthetic credentials. Keep signature

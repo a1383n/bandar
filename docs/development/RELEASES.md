@@ -12,16 +12,19 @@ are pinned in the release job's lockfile and excluded from the Bandar image.
 - A `feat:`, `fix:`, `perf:`, or breaking change can produce a new beta.
   For example, a fix after `v0.1.0-beta.1` creates `v0.1.0-beta.2`.
   A documentation-only commit does not publish a release.
-- The workflow publishes `ghcr.io/a1383n/bandar:0.1.0-beta.1` for linux/amd64.
+- The [Beta 3 release](BETA.md) published `ghcr.io/a1383n/bandar:0.1.0-beta.3` for linux/amd64.
   The image label and the binary's `bandar version` report the same version.
-  GitHub package visibility determines whether clients must log in first.
+  Verify the exact tag with an anonymous pull before announcing public access.
 
-Use the published image with a Compose override alongside `compose.yaml`:
+For a versioned trial use the corresponding source tag. The default
+Compose file enables APT. The [published pilot](https://github.com/a1383n/bandar/blob/v0.1.0-beta.3/docs/development/PILOT.md)
+covers all five ecosystems. For standard Compose, save the following as
+`compose.release.yaml` alongside `compose.yaml`.
 
 ```yaml
 services:
   bandar:
-    image: ghcr.io/a1383n/bandar:0.1.0-beta.1
+    image: ghcr.io/a1383n/bandar:0.1.0-beta.3
 ```
 
 ```sh

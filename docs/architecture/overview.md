@@ -1,13 +1,39 @@
 # System architecture
 
-[ADR 0001](../adr/0001-architecture.md) governs the modular monolith.
-The command wires YAML configuration, HTTP gateway, APT, Alpine, OCI, npm and Composer policies, cache engine,
-upstream transport, SQLite metadata, and the filesystem adapter. Core models
-have no concrete protocol or storage imports.
+A named repository binds a client route to a protocol and a configured
+upstream. A single process can serve multiple repositories of the same
+type or several ecosystems together. Each mapping retains its own freshness
+and trust policy. Identical payloads can share physical storage.
 
-[Alpine](../adr/0007-alpine.md) uses protocol-specific freshness policies
-and streams opaque index and package bytes through the existing blob store.
-The apk client verifies signatures.
+## Request flow
+
+```mermaid
+flowchart LR
+    Client[Package manager] --> Gateway[HTTP gateway]
+    Gateway --> Policy[Protocol adapter]
+    Gateway --> Cache[Cache engine]
+    Cache --> Index[(SQLite mappings)]
+    Cache --> Files[(SHA-256 blobs)]
+    Cache -->|Fetch, revalidate or bypass| HTTP[Upstream transport]
+    HTTP --> Origin[Configured origin]
+```
+
+Arrows summarize runtime work. The [command](../../cmd/bandar/main.go)
+wires concrete adapters. [Core](../../internal/core/) defines shared
+models and contracts without imports of storage or protocol implementations.
+[ADR 0001](../adr/0001-architecture.md) records the dependency boundaries.
+
+## Protocol responsibilities
+
+| Adapter | Reusable objects | Consistency boundary |
+| --- | --- | --- |
+| [APT](../adr/0002-storage-and-archive-trust.md) | Release files, indexes and pool packages | Preserve signed bytes. Optional server keyrings authenticate supported metadata. Clients check packages. |
+| [Alpine](../adr/0007-alpine.md) | Indexes and apk files | Keep index and package policies separate. apk verifies signatures. |
+| [Docker / OCI](../adr/0003-docker-proxy.md) | Manifests, indexes and layers | Resolve tags separately from digests. Restrict anonymous token and blob destinations. |
+| [npm](../adr/0006-registry-links.md) | Package metadata and tarballs | Render public links per request. Apply supported integrity checks. |
+| [Composer 2](../adr/0006-registry-links.md) | Registry metadata and distribution archives | Resolve archive links from metadata. Keep search outside storage. |
+
+## From lookup to publication
 
 1. The gateway validates a path and selects a configured repository. The public
    upstream request is a GET with an identity encoding preference. Client headers
@@ -20,7 +46,8 @@ The apk client verifies signatures.
    the standard HTTP implementation, including HEAD, ranges, and client validators.
    Equivalent misses share a bounded fill and independent waiter cancellation.
 3. On a miss or expired entry, the shared transport fetches and revalidates.
-   APT policy validates Release metadata and checksum commitments when available.
+   APT policy checks supported indexes against authenticated Release records
+   in server verification mode.
    Upstream transport verifies TLS and controls redirects. Direct connections
    use locally vetted destination IPs. An operator-configured outbound proxy
    independently resolves and connects, so operators must enforce an
@@ -47,3 +74,17 @@ additional digest constraint before publication.
 
 [ADR 0005](../adr/0005-blob-recovery.md) covers cached file verification,
 repair and the limits of local corruption detection.
+
+## Performance and failure boundaries
+
+A cache hit avoids an origin transfer but still requires lookup and response
+work. Registry metadata can incur JSON parsing and rendering on every hit.
+Equivalent misses share upstream work. Distinct fills consume separate
+download slots and staging capacity. A cold HEAD can require the complete
+artifact. A slow reader can hold a lease that delays garbage collection.
+
+For example, two builders requesting the same layer through one repository
+can join one fill. A second repository referencing those bytes must first
+satisfy its own policy. Removing one mapping must preserve any blob still
+referenced by the other. See the [workload guide](../performance.md) and
+[shared-reference tests](../../tests/integration/proxy_test.go).

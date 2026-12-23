@@ -2,9 +2,17 @@
 
 ## Project
 
-Bandar (بندر) is a lightweight, protocol-aware package repository proxy and cache.
-The first target is APT for Debian and Ubuntu. Bandar focuses on the proxy/cache
-subset of Nexus Repository. Other ecosystems are roadmap candidates.
+Bandar (بندر) is a self-hosted, read-only repository proxy and cache.
+Operators configure named repositories for APT, Alpine apk, Docker/OCI,
+npm and Composer 2. Clients use their existing package managers. One Go
+process shares download limits, SQLite metadata and a local blob store.
+The default Compose sample enables APT. See [all five types](configs/pilot.yaml).
+
+Optimize for repeat installs and concurrent CI builds. Measure client
+latency, origin traffic and resource cost together. Preserve freshness,
+integrity, isolation and bounded failure under load. Hosting uploads,
+arbitrary URL forwarding and private upstream credentials are out of scope.
+
 The module is `github.com/a1383n/bandar`, with Go 1.26 as the baseline.
 Check `go.mod` for the required patch version and `go version` for the active toolchain.
 
@@ -14,11 +22,14 @@ Check `go.mod` for the required patch version and `go version` for the active to
 - [Core](internal/core/) defines cache models, protocol policy, and storage ports.
 - [Configuration](internal/config/), [gateway](internal/gateway/), [cache](internal/cache/),
   and [upstream client](internal/upstream/) implement the request path.
-- [APT policy](internal/protocols/apt/) owns repository metadata and verification.
+- [Protocol adapters](internal/protocols/) own path classification, freshness,
+  upstream constraints and protocol-specific verification. The shared registry
+  package handles archive links for npm and Composer.
+- [Performance guide](docs/performance.md) defines repeatable workloads and metrics.
 - [Storage](internal/storage/) contains filesystem blobs and the SQLite metadata index.
 - [Local configuration](configs/bandar.yaml), [Makefile](Makefile), and
   [integration tests](tests/integration/) cover typical development workflows.
-- [Architecture](docs/architecture/overview.md) explains boundaries and the proposed lifecycle.
+- [Architecture](docs/architecture/overview.md) explains boundaries and the request lifecycle.
 - [ADR 0001](docs/adr/0001-architecture.md) records the accepted architecture.
 - [Status](docs/development/STATUS.md) records verified behavior and open questions.
 - [Roadmap](docs/development/ROADMAP.md) covers milestones and release criteria.
@@ -43,7 +54,12 @@ Use source and tests as implementation evidence. Check for applicable nested
 - Keep the core independent of concrete protocol, transport, and storage adapters.
 - Preserve acyclic imports and wire concrete adapters at the command boundary.
 - Introduce interfaces at real boundaries. Define them at the consumer when practical.
-- Keep APT policy in the adapter and preserve protocol consistency through the core.
+- Keep ecosystem rules in adapters. Test equivalent requests sharing a fill
+  and distinct repositories or trust policies staying isolated. Keep registry
+  link rendering per request and signed archive bytes unchanged.
+- For hot path changes compare warm hits, cold fills and saturation with
+  the same payload and concurrency. Report errors and refused work alongside
+  latency and allocations. Avoid per-artifact metric labels.
 - Publish complete artifacts only after required validation. Publish metadata references
   only after the referenced blob is safely available.
 - Preserve signed upstream metadata byte-for-byte. Honor signature and checksum
@@ -88,7 +104,17 @@ Before completion:
 - Use `dev` as the default working branch unless the user directs otherwise.
 
 - Preserve unrelated changes. Obtain permission for destructive Git operations.
-- Commit, push, tag, or publish only with authorization.
+- Commit, push, tag, or publish only with authorization. A push to `master`
+  can automatically create a GitHub pre-release and publish an image after CI.
+- Write Conventional Commit subjects as `type(scope): summary`, with an
+  optional scope. Use `feat:` for features, `fix:` for fixes and security
+  patches, and `perf:` for measured performance changes. These can publish a beta.
+- Use `docs:`, `test:`, `ci:`, or `chore:` for changes confined to those
+  areas. Choose the type by the actual change and review the squash commit
+  subject when merging. Use a `BREAKING CHANGE:` footer with migration
+  instructions for incompatible changes.
+- Read [the release skill](.agents/skills/bandar-release/SKILL.md) before
+  changing release automation, cutting a version, or recovering a publication.
 - Keep credentials out of tracked files and redact secrets from reports and logs.
 - Keep security settings enabled in tests. Treat external metadata and repository
   content as untrusted input.
@@ -104,10 +130,10 @@ only when its specific workflow is needed. Load linked references on demand.
 | Diagnose an APT Hash Sum mismatch or change archive handling | `$bandar-apt` |
 | Investigate high memory usage or other resource regressions | `$bandar-performance` |
 | Review unsafe redirect behavior or another trust boundary | `$bandar-security` |
-| Design an OCI adapter or change an architectural boundary | `$bandar-architecture` |
+| Design a repository adapter or change an architectural boundary | `$bandar-architecture` |
 | Fix a SQLite GC race or change storage lifecycle | `$bandar-storage` |
 | Design verification, diagnose tests, or assess coverage | `$bandar-testing` |
-| Prepare a release candidate or distribution artifacts | `$bandar-release` |
+| Change release automation, prepare a release, or recover publication | `$bandar-release` |
 | Review a PR, commit, or proposed change | `$bandar-review` |
 | Edit documentation only | Read the affected documents and check their claims and links. Use a skill if the underlying work calls for it. |
 
