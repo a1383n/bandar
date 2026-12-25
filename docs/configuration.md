@@ -1,0 +1,187 @@
+# Bandar configuration reference
+
+In the [Compose quick start](../README.md#quick-start), edit the YAML inside
+`configs.bandar.content`. Keep the indentation under `content: |`. In a
+source checkout, copy [bandar.example.yaml](../bandar.example.yaml) to
+`bandar.yaml` and edit that file. The repository’s [compose.yaml](../compose.yaml)
+mounts it read-only at `/etc/bandar.yaml`.
+
+Use one YAML document in a regular file up to 1 MiB. Bandar rejects unknown
+fields. Durations use units such as `30s`, `5m` and `24h`. Sizes are integer
+bytes. Defaults below apply when fields are omitted, before environment overrides.
+
+## Server and cache
+
+| YAML field | Default | Meaning and limits |
+| --- | --- | --- |
+| `listen` | `127.0.0.1:8080` | Listener address with a numeric port |
+| `data` | `./data` | SQLite and blob directory, relative to the working directory if unspecified |
+| `max_artifact_bytes` | `1073741824` (1 GiB) | Per artifact, at least 1 byte and less than 1 PiB |
+| `max_storage_bytes` | `21474836480` (20 GiB) | Blob and staging budget, at least `max_artifact_bytes` |
+| `downloads` | `8` | 1–128 concurrent downloads across repositories, at most 4 per repository |
+| `transfer_timeout` | `5m` | Time per shared download, above zero and at most 24h |
+| `negative_ttl` | `30s` | Cache 404 responses for up to 1h. Set to `0s` to disable |
+| `gc_interval` | `1h` | Time between cleanup runs, at least 1s |
+| `retention` | `720h` | Expired entry retention outside storage pressure, at least 1s |
+| `repositories` | Required | List of 1–256 repository mappings |
+
+## Logging and outbound proxy
+
+Dots indicate nested YAML fields. See the [example](#example-configuration) below.
+
+| YAML field | Default | Meaning and limits |
+| --- | --- | --- |
+| `logging.format` | `json` | `json` or `text` |
+| `logging.level` | `info` | `debug`, `info`, `warn` or `error` |
+| `logging.access` | `false` | Emit [access records](../README.md#logging) at info level |
+| `proxy.url` | `""` | Direct by default. Accepts `http`, `https`, `socks5` and `socks5h` |
+| `proxy.exclude_domains` | `[]` | Bypass the proxy for these domains and their subdomains |
+
+Keep proxy credentials out of tracked files. Review [proxy routing and DNS](../README.md#outbound-proxy)
+before enabling a proxy.
+
+## Repository fields
+
+Each item in `repositories` defines one upstream. Keep credentials, queries
+and fragments out of upstream URLs. Use HTTPS. APT also accepts HTTP.
+Other adapters require HTTPS unless `allow_private` is enabled.
+
+| Field | Default | Meaning and limits |
+| --- | --- | --- |
+| `name` | Required | Unique, 1–63 lowercase letters, digits or hyphens. Start with a letter or digit |
+| `type` | Required | `apt`, `alpine`, `docker`, `npm` or `composer` |
+| `upstream` | Required | Origin base URL. Docker/OCI requires the registry root |
+| `metadata_ttl` | `1m` | Freshness cap up to 24h. Zero selects the default |
+| `allow_private` | `false` | Permit private upstream addresses only for explicitly trusted origins |
+| `host` | `""` | Unique hostname without a port for Docker, npm or Composer. Required on every Docker entry if there are several |
+| `public_url` | `""` | Client-facing npm or Composer archive base URL. Include the repository path. When omitted, Bandar derives links from a trusted request host |
+| `keyring` | `""` | APT only. Path to a binary OpenPGP keyring up to 2 MiB for server verification with `gpgv`. Mount it read-only inside the container |
+| `require_valid_until` | `false` | APT only. Require signed metadata to include `Valid-Until`. Expired metadata is rejected either way |
+| `stale_if_error` | `0s` | Up to 24h of fallback for eligible verified APT by-hash and Docker digest requests on selected upstream errors. Alpine rejects nonzero values |
+| `prefetch` | `[]` | Up to 32 cacheable paths relative to the repository root, without a leading slash, query or fragment |
+| `refresh_interval` | `0s` | At least 1m with prefetch targets. Omit or set to zero otherwise |
+
+See [registry URLs](registries.md) and [prefetch and fallback rules](development/PROXY_PREVIEW.md).
+Prefetching an index does not download the packages it lists.
+
+## Environment variables
+
+Bandar applies environment overrides after reading YAML. The image sets
+`BANDAR_LISTEN` and `BANDAR_DATA`. Both Compose examples forward the four
+proxy and logging variables. Add any other required variables explicitly
+to the service environment.
+
+| Variable | Effect |
+| --- | --- |
+| `BANDAR_LISTEN` | Overrides `listen`. Image default is `0.0.0.0:8080` |
+| `BANDAR_DATA` | Overrides `data`. Image default is `/data` |
+| `BANDAR_PROXY_URL` | Overrides `proxy.url`. Empty selects direct connections |
+| `BANDAR_PROXY_EXCLUDE_DOMAINS` | Comma-separated replacement for `proxy.exclude_domains`. Empty clears the list |
+| `BANDAR_LOG_FORMAT` | Overrides `logging.format` |
+| `BANDAR_LOG_LEVEL` | Overrides `logging.level` |
+| `BANDAR_ADMIN_TOKEN` | Enables [management](development/PROXY_PREVIEW.md#management) with a random secret of at least 32 bytes. Disabled when empty. Only loopback peers inside the server’s network namespace can connect |
+
+Compose reads the following variables on the host.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `BANDAR_BIND` | `127.0.0.1` | Host interface for the published port |
+| `BANDAR_PORT` | `8088` | Published port |
+| `BANDAR_IMAGE` | `bandar:local` | Image in the repository’s Compose file. The quick start sets its image directly |
+
+## Example configuration
+
+This standalone `bandar.yaml` enables access logging and refreshes Debian
+metadata every 15 minutes. To use it in the quick start, replace the entire
+indented YAML block under `content: |` and preserve its indentation.
+
+```yaml
+listen: "127.0.0.1:8080"
+data: ./data
+logging:
+  format: json
+  level: info
+  access: true
+proxy:
+  url: ""
+  exclude_domains: []
+max_artifact_bytes: 1073741824
+max_storage_bytes: 21474836480
+downloads: 8
+transfer_timeout: 5m
+negative_ttl: 30s
+gc_interval: 1h
+retention: 720h
+repositories:
+  - name: debian
+    type: apt
+    upstream: https://deb.debian.org/debian
+    metadata_ttl: 5m
+    allow_private: false
+    keyring: ""
+    require_valid_until: false
+    prefetch: [dists/stable/InRelease]
+    refresh_interval: 15m
+  - name: alpine
+    type: alpine
+    upstream: https://dl-cdn.alpinelinux.org/alpine
+  - name: dockerhub
+    type: docker
+    upstream: https://registry-1.docker.io
+    host: ""
+    stale_if_error: 1h
+  - name: npm
+    type: npm
+    upstream: https://registry.npmjs.org
+    public_url: ""
+  - name: composer
+    type: composer
+    upstream: https://repo.packagist.org
+```
+
+## Serve Docker Engine packages under /docker/
+
+For Docker Engine packages on Ubuntu, add this entry to `repositories`.
+Use a unique name. Docker image pulls use a separate `type: docker` entry.
+
+```yaml
+- name: docker
+  type: apt
+  upstream: https://download.docker.com/linux/ubuntu
+  metadata_ttl: 5m
+```
+
+Bandar serves this archive at `/repositories/docker/`. To offer
+`https://mirror.example.org/docker/`, put this [Nginx mapping](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)
+in the HTTPS server block for your hostname. This assumes Nginx runs on
+the Compose host. Keep both trailing slashes so the request suffix is preserved.
+
+```nginx
+location /docker/ {
+    proxy_pass http://127.0.0.1:8088/repositories/docker/;
+}
+```
+
+Follow [Docker’s Ubuntu APT setup](https://docs.docker.com/engine/install/ubuntu/)
+to install the signing key directly from Docker. In the client’s
+`docker.sources`, change only the `URIs` field to your mirror URL.
+Keep the suite, architecture, component and `Signed-By` settings intact.
+Run `sudo apt update` and check for the mirror hostname.
+
+## Validate and apply
+
+For Compose, validate both layers before replacing the container.
+
+```sh
+docker compose config --quiet &&
+docker compose run --rm --no-deps bandar config validate -config /etc/bandar.yaml &&
+docker compose up -d --force-recreate --wait
+```
+
+For a standalone installation, both commands default to `bandar.yaml` in
+the working directory. Use `-config` to choose another file.
+
+```sh
+bandar config validate -config bandar.yaml &&
+bandar serve -config bandar.yaml
+```

@@ -3,7 +3,7 @@
 Bandar brings APT, Alpine apk, Docker/OCI, npm and Composer 2 together
 behind one self-hosted repository proxy and cache. Start with the
 [local Compose setup](../README.md#quick-start) or try the standalone binary below.
-Copy [bandar.example.yaml](../bandar.example.yaml) to `bandar.yaml` once,
+For a source checkout, copy [bandar.example.yaml](../bandar.example.yaml) to `bandar.yaml` once,
 then [add repositories](../README.md#add-a-repository) in your own file.
 For a pinned Linux amd64 deployment see [production setup and rollback](production.md).
 
@@ -51,7 +51,7 @@ foreground server with Ctrl+C. Keep the same data directory for a restart.
 
 ## Operate the service
 
-- [Configuration and limits](../README.md#configuration) covers storage and concurrency.
+- [Configuration reference](configuration.md) lists all YAML options, defaults and environment variables.
 - [Security](../SECURITY.md) explains the trust boundary and private reporting.
 - [Monitoring](../monitoring/README.md) includes Prometheus queries and Grafana setup.
 - [Performance](performance.md) compares warm responses, refetches and overload.

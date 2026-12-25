@@ -229,6 +229,9 @@ are cached. Search bypasses storage. Publish, login and audit are unsupported.
 
 ## Configuration
 
+See the [full configuration reference](docs/configuration.md) for all YAML
+settings, environment variables, defaults and [custom APT paths](docs/configuration.md#serve-docker-engine-packages-under-docker).
+
 The quick start embeds the configuration in `compose.yaml`. The repository’s
 [Compose file](compose.yaml) mounts `./bandar.yaml` read-only. A missing file stops startup.
 The [template](bandar.example.yaml) documents the available limits.
@@ -243,7 +246,7 @@ Unknown fields and invalid limits are rejected.
 | `downloads` / `transfer_timeout` | 8 / 5m | Concurrent downloads and deadline per shared download |
 | `negative_ttl` | 30s | Maximum time to cache a 404. Set to zero to disable |
 | `gc_interval` / `retention` | 1h / 720h | Cleanup interval and expired entry retention outside storage pressure |
-| `metadata_ttl` | 5m, Ubuntu Security 1m | Freshness cap in the sample APT repositories |
+| `metadata_ttl` | 1m | Metadata freshness cap. The quick start sets 5m except for Ubuntu Security. |
 
 The image sets `BANDAR_LISTEN=0.0.0.0:8080` and `BANDAR_DATA=/data`.
 These override YAML inside the container. A named volume keeps cached data
@@ -260,8 +263,8 @@ digest fallback, management and multi-registry routing.
 
 Bandar writes logs to stderr. Set `logging.format` to `json` or `text` and
 `logging.level` to `debug`, `info`, `warn`, or `error`. The defaults are
-`json` and `info`. Compose rotates container logs and forwards both
-environment overrides to Bandar.
+`json` and `info`. Both Compose examples forward the log format and level.
+The repository’s Compose file also configures log rotation.
 
 ```sh
 BANDAR_LOG_FORMAT=text BANDAR_LOG_LEVEL=debug docker compose up --wait

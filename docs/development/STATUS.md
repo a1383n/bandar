@@ -2,7 +2,9 @@
 
 ## Local repository configuration
 
-The [copy-once setup](../../README.md#quick-start) uses a Git-ignored
+The [quick start](../../README.md#quick-start) embeds YAML in Compose.
+The [configuration reference](../configuration.md) covers both setups.
+A source checkout uses a Git-ignored
 `bandar.yaml` for both the standalone CLI and `compose.yaml`. [Production](../production.md)
 and [pilot](PILOT.md) deployments share the same template. Use separate
 projects and volumes. See the [migration plan](plans/single-config.md).
