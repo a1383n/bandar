@@ -18,12 +18,22 @@ bytes. Defaults below apply when fields are omitted, before environment override
 | `data` | `./data` | SQLite and blob directory, relative to the working directory if unspecified |
 | `max_artifact_bytes` | `1073741824` (1 GiB) | Per artifact, at least 1 byte and less than 1 PiB |
 | `max_storage_bytes` | `21474836480` (20 GiB) | Blob and staging budget, at least `max_artifact_bytes` |
-| `downloads` | `8` | 1–128 concurrent downloads across repositories, at most 4 per repository |
+| `downloads` | `32` | 1–128 concurrent downloads across repositories |
+| `queue_size` | `256` | 0–4096 waiting jobs per queue. Zero disables waiting |
+| `queue_timeout` | `10s` | Maximum wait per queue, above zero and at most 1m |
 | `transfer_timeout` | `5m` | Time per shared download, above zero and at most 24h |
 | `negative_ttl` | `30s` | Cache 404 responses for up to 1h. Set to `0s` to disable |
 | `gc_interval` | `1h` | Time between cleanup runs, at least 1s |
 | `retention` | `720h` | Expired entry retention outside storage pressure, at least 1s |
 | `repositories` | Required | List of 1–256 repository mappings |
+
+Misses, revalidations and bypass requests share a download queue. Requests
+for the same cache key share one fill. The oldest job with available
+repository capacity runs next. The transfer timeout starts after admission.
+Composer and npm share a separate queue for metadata rendering, including
+warm hits, with four active responses. Both queues use the same size and
+timeout settings. A full queue or expired wait returns HTTP 503 with
+`Retry-After: 1`. Higher concurrency increases memory and staging demand.
 
 ## Logging and outbound proxy
 
@@ -33,7 +43,7 @@ Dots indicate nested YAML fields. See the [example](#example-configuration) belo
 | --- | --- | --- |
 | `logging.format` | `json` | `json` or `text` |
 | `logging.level` | `info` | `debug`, `info`, `warn` or `error` |
-| `logging.access` | `false` | Emit [access records](../README.md#logging) at info level |
+| `logging.access` | `true` | Emit [access records](../README.md#logging) including host and path at info level. Set to `false` to disable. Beta 5 and earlier default to `false` |
 | `proxy.url` | `""` | Direct by default. Accepts `http`, `https`, `socks5` and `socks5h` |
 | `proxy.exclude_domains` | `[]` | Bypass the proxy for these domains and their subdomains |
 
@@ -50,6 +60,7 @@ Other adapters require HTTPS unless `allow_private` is enabled.
 | --- | --- | --- |
 | `name` | Required | Unique, 1–63 lowercase letters, digits or hyphens. Start with a letter or digit |
 | `type` | Required | `apt`, `alpine`, `docker`, `npm` or `composer` |
+| `downloads` | `16` | Per repository, capped by global `downloads`. Use 1–128 or zero for the default |
 | `upstream` | Required | Origin base URL. Docker/OCI requires the registry root |
 | `metadata_ttl` | `1m` | Freshness cap up to 24h. Zero selects the default |
 | `allow_private` | `false` | Permit private upstream addresses only for explicitly trusted origins |
@@ -108,7 +119,9 @@ proxy:
   exclude_domains: []
 max_artifact_bytes: 1073741824
 max_storage_bytes: 21474836480
-downloads: 8
+downloads: 32
+queue_size: 256
+queue_timeout: 10s
 transfer_timeout: 5m
 negative_ttl: 30s
 gc_interval: 1h
@@ -137,6 +150,7 @@ repositories:
     public_url: ""
   - name: composer
     type: composer
+    downloads: 16
     upstream: https://repo.packagist.org
 ```
 

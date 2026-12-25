@@ -64,3 +64,12 @@ func TestPrefetchSchedule(t *testing.T) {
 		}
 	})
 }
+
+func TestRepositoryDownloads(t *testing.T) {
+	for _, tc := range []struct{ global, local, want int }{{32, 0, 16}, {8, 0, 8}, {32, 24, 24}, {8, 12, 8}} {
+		repos, err := configureRepositories(config.Config{Downloads: tc.global, Repositories: []config.Repository{{Name: "test", Type: "composer", Upstream: "https://example.org", Downloads: tc.local}}})
+		if err != nil || cap(repos["test"].Slots) != tc.want {
+			t.Fatalf("%+v: slots=%d err=%v", tc, cap(repos["test"].Slots), err)
+		}
+	}
+}

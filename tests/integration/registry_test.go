@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a1383n/bandar/internal/protocols/composer"
 	"github.com/a1383n/bandar/internal/protocols/npm"
 	"github.com/a1383n/bandar/internal/protocols/registry"
 )
@@ -187,6 +188,46 @@ func BenchmarkRegistryRender(b *testing.B) {
 	for b.Loop() {
 		if _, err := a.Render("pkg", doc, "https://registry.example.org/"); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func TestComposerBurst(t *testing.T) {
+	var calls, active, peak atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		n := active.Add(1)
+		defer active.Add(-1)
+		for old := peak.Load(); old < n && !peak.CompareAndSwap(old, n); old = peak.Load() {
+		}
+		pkg := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/p2/"), ".json")
+		fmt.Fprintf(w, `{"packages":{%q:[]}}`, pkg)
+	}))
+	defer origin.Close()
+	h, done := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer done()
+	repo := h.Repositories["test"]
+	repo.Protocol = registry.Adapter{Format: composer.Format{}, Origin: repo.Origin, TTL: time.Minute}
+	repo.PublicURL = "https://mirror.example.org/"
+	repo.Slots = make(chan struct{}, 2)
+	h.Repositories["test"] = repo
+	for range 2 {
+		var group sync.WaitGroup
+		gate := make(chan struct{})
+		for i := range 12 {
+			group.Go(func() {
+				<-gate
+				pkg := fmt.Sprintf("vendor/pkg%d", i)
+				w := request(h, "GET", "p2/"+pkg+".json", nil)
+				if w.Code != 200 || !strings.Contains(w.Body.String(), pkg) {
+					t.Errorf("%s: %d %s", pkg, w.Code, w.Body.String())
+				}
+			})
+		}
+		close(gate)
+		group.Wait()
+		if calls.Load() != 12 || peak.Load() > 2 {
+			t.Fatalf("calls=%d peak=%d", calls.Load(), peak.Load())
 		}
 	}
 }

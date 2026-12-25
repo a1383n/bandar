@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 )
 
 type Handler struct {
-	rendering        atomic.Int32
+	renderOnce       sync.Once
+	renderSlots      chan struct{}
+	renderWaiting    atomic.Int32
 	Monitor          Monitor
 	AdminToken       string
 	AccessLog        bool
@@ -33,7 +36,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	h.Monitor.Active.Add(1)
 	recorder := &statusWriter{ResponseWriter: w, status: 200}
-	w = recorder
 	defer func() {
 		elapsed := time.Since(start)
 		h.Monitor.Active.Add(-1)
@@ -41,22 +43,39 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Requests.Add(1)
 		h.DurationNanos.Add(uint64(elapsed))
 	}()
+	cacheResult := "none"
+	h.serve(recorder, r, &cacheResult)
+	if !h.AccessLog || !slog.Default().Enabled(r.Context(), slog.LevelInfo) {
+		return
+	}
 	switch r.URL.Path {
 	case "/healthz", "/readyz", "/metrics":
-		h.serve(w, r, new(string))
 		return
 	}
-	cacheResult := "none"
-	if !h.AccessLog || !slog.Default().Enabled(r.Context(), slog.LevelInfo) {
-		h.serve(w, r, &cacheResult)
-		return
+	// Log the public path only. RequestURI also contains query parameters.
+	path := "[omitted]"
+	if len(r.URL.Path) <= 4096 && len(r.URL.RawPath) <= 4096 {
+		path = logField(r.URL.EscapedPath(), 4096)
 	}
-	h.serve(recorder, r, &cacheResult)
-	slog.InfoContext(r.Context(), "HTTP access", "status", recorder.status,
-		"duration_ms", float64(time.Since(start))/float64(time.Millisecond), "cache_result", cacheResult)
+	host := r.Host
+	if strings.ContainsAny(host, "/@?#\\") {
+		host = "[omitted]"
+	}
+	slog.LogAttrs(r.Context(), slog.LevelInfo, "HTTP access",
+		slog.String("method", logField(r.Method, 32)), slog.String("host", logField(host, 260)),
+		slog.String("path", path), slog.String("repository", recorder.repository),
+		slog.Int("status", recorder.status), slog.Float64("duration_ms", float64(time.Since(start))/float64(time.Millisecond)),
+		slog.String("cache_result", cacheResult))
 }
 
-func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *string) {
+func logField(value string, limit int) string {
+	if len(value) > limit {
+		return "[omitted]"
+	}
+	return value
+}
+
+func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 	if strings.HasPrefix(r.URL.Path, "/admin/") {
 		h.admin(w, r)
 		return
@@ -102,6 +121,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 		if ok {
 			w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
 			if path == "v2/" {
+				w.repository = name
 				w.Header().Set("Content-Type", "application/json")
 				io.WriteString(w, "{}")
 				return
@@ -117,6 +137,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 		http.NotFound(w, r)
 		return
 	}
+	w.repository = name
 	release, ok := h.Engine.ReadLease()
 	if !ok {
 		busy(w)
@@ -320,6 +341,7 @@ func validPath(r *http.Request, path string) bool {
 
 type statusWriter struct {
 	http.ResponseWriter
+	repository  string
 	status      int
 	wroteHeader bool
 }

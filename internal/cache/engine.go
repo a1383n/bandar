@@ -62,9 +62,11 @@ type Repository struct {
 }
 
 type flight struct {
-	done  chan struct{}
-	entry core.CacheEntry
-	err   error
+	waiters    int
+	cancelWait context.CancelFunc
+	done       chan struct{}
+	entry      core.CacheEntry
+	err        error
 }
 
 type Stats struct {
@@ -73,18 +75,21 @@ type Stats struct {
 }
 
 type Engine struct {
-	NegativeTTL time.Duration
-	lifecycle   sync.RWMutex
-	blobs       Blobs
-	metadata    core.MetadataStore
-	ctx         context.Context
-	cancel      context.CancelFunc
-	timeout     time.Duration
-	slots       chan struct{}
-	mu          sync.Mutex
-	flights     map[core.CacheKey]*flight
-	workers     sync.WaitGroup
-	Stats       Stats
+	QueueLimit   int
+	QueueTimeout time.Duration
+	queue        []*ticket
+	NegativeTTL  time.Duration
+	lifecycle    sync.RWMutex
+	blobs        Blobs
+	metadata     core.MetadataStore
+	ctx          context.Context
+	cancel       context.CancelFunc
+	timeout      time.Duration
+	slots        chan struct{}
+	mu           sync.Mutex
+	flights      map[core.CacheKey]*flight
+	workers      sync.WaitGroup
+	Stats        Stats
 }
 
 func New(blobs Blobs, metadata core.MetadataStore, downloads int, timeout time.Duration) *Engine {
@@ -142,35 +147,45 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, mode
 	}
 	e.Stats.Misses.Add(1)
 	e.mu.Lock()
-	if e.ctx.Err() != nil {
+	if err := e.ctx.Err(); err != nil {
 		e.mu.Unlock()
-		return old, "miss", e.ctx.Err()
+		return old, "miss", err
 	}
 	f, exists := e.flights[key]
 	if !exists {
-		select {
-		case e.slots <- struct{}{}:
-		default:
+		if !e.lifecycle.TryRLock() {
 			e.mu.Unlock()
 			return old, "miss", ErrBusy
+		}
+		ticket, err := e.admit(repo.Slots)
+		if err != nil {
+			e.lifecycle.RUnlock()
+			e.mu.Unlock()
+			return old, "miss", err
 		}
 		f = &flight{done: make(chan struct{})}
+		waitCtx := e.ctx
+		if ticket != nil {
+			waitCtx, f.cancelWait = context.WithCancel(e.ctx)
+		}
 		e.flights[key] = f
 		e.workers.Add(1)
-		if !e.lifecycle.TryRLock() {
-			delete(e.flights, key)
-			<-e.slots
-			e.workers.Done()
-			e.mu.Unlock()
-			return old, "miss", ErrBusy
-		}
-		go e.run(f, repo, key, policy, mode)
+		go e.run(waitCtx, ticket, f, repo, key, policy, mode)
 	} else {
 		e.Stats.Coalesced.Add(1)
 	}
+	f.waiters++
 	e.mu.Unlock()
 	select {
 	case <-ctx.Done():
+		e.mu.Lock()
+		// Abandon only queued work. Active fills still outlive their clients.
+		f.waiters--
+		if f.waiters == 0 && f.cancelWait != nil && e.flights[key] == f {
+			delete(e.flights, key)
+			f.cancelWait()
+		}
+		e.mu.Unlock()
 		return old, "miss", ctx.Err()
 	case <-f.done:
 		if mode == normal && canFallback(repo, policy, old, f.err, time.Now()) {
@@ -182,16 +197,24 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, mode
 
 var ErrBusy = errors.New("download concurrency exhausted")
 
-func (e *Engine) run(f *flight, repo Repository, key core.CacheKey, policy core.CachePolicy, mode resolution) {
+func (e *Engine) run(waitCtx context.Context, ticket *ticket, f *flight, repo Repository, key core.CacheKey, policy core.CachePolicy, mode resolution) {
 	defer e.workers.Done()
 	defer e.lifecycle.RUnlock()
-	ctx, cancel := context.WithTimeout(e.ctx, e.timeout)
-	defer cancel()
-	if release, ok := takeRepositorySlot(repo); ok {
+	f.err = e.wait(waitCtx, ticket)
+	admitted := f.err == nil
+	if ticket != nil {
+		e.mu.Lock()
+		if admitted {
+			f.err = waitCtx.Err()
+		}
+		f.cancelWait()
+		f.cancelWait = nil
+		e.mu.Unlock()
+	}
+	if f.err == nil {
+		ctx, cancel := context.WithTimeout(e.ctx, e.timeout)
 		f.entry, f.err = e.fetch(ctx, repo, key, policy, mode)
-		release()
-	} else {
-		f.err = ErrBusy
+		cancel()
 	}
 	if f.err != nil {
 		e.Stats.Failures.Add(1)
@@ -200,8 +223,12 @@ func (e *Engine) run(f *flight, repo Repository, key core.CacheKey, policy core.
 		}
 	}
 	e.mu.Lock()
-	delete(e.flights, key)
-	<-e.slots
+	if e.flights[key] == f {
+		delete(e.flights, key)
+	}
+	if admitted {
+		e.release(repo.Slots)
+	}
 	close(f.done)
 	e.mu.Unlock()
 }
@@ -534,17 +561,16 @@ func (e *Engine) ActiveDownloads() int { return len(e.slots) }
 // Bypass forwards only complete, bounded-length public representations. The
 // callback owns the downstream write; the engine owns the upstream response.
 func (e *Engine) Bypass(ctx context.Context, repo Repository, method, path string, maxBytes int64, serve func(*http.Response)) error {
-	select {
-	case e.slots <- struct{}{}:
-		defer func() { <-e.slots }()
-	default:
-		return ErrBusy
+	e.mu.Lock()
+	ticket, err := e.admit(repo.Slots)
+	e.mu.Unlock()
+	if err != nil {
+		return err
 	}
-	release, ok := takeRepositorySlot(repo)
-	if !ok {
-		return ErrBusy
+	if err = e.wait(ctx, ticket); err != nil {
+		return err
 	}
-	defer release()
+	defer func() { e.mu.Lock(); e.release(repo.Slots); e.mu.Unlock() }()
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 	u := *repo.Origin
@@ -591,16 +617,4 @@ func (e *Engine) Bypass(ctx context.Context, repo Repository, method, path strin
 	}
 	serve(response)
 	return nil
-}
-
-func takeRepositorySlot(repo Repository) (func(), bool) {
-	if repo.Slots == nil {
-		return func() {}, true
-	}
-	select {
-	case repo.Slots <- struct{}{}:
-		return func() { <-repo.Slots }, true
-	default:
-		return nil, false
-	}
 }

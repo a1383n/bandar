@@ -32,7 +32,7 @@ private registries and arbitrary URL forwarding are outside its scope.
 
 - **Cold cache.** The first request needs upstream access. Concurrent
   requests for the same object can share one download. Distinct downloads
-  compete for a bounded number of slots.
+  wait in a bounded queue when all eligible download slots are in use.
 - **Warm cache.** Fresh files are served locally. Identical bytes can share
   disk space even when repository entries have different expiry times.
 - **Expired entry.** A revalidation can still contact the origin. A warm
@@ -245,7 +245,9 @@ Unknown fields and invalid limits are rejected.
 | `listen` / `data` | `127.0.0.1:8080` / `./data` | Standalone listener and storage directory |
 | `max_artifact_bytes` | 1 GiB | Maximum size of one artifact |
 | `max_storage_bytes` | 20 GiB | Blob and staging budget |
-| `downloads` / `transfer_timeout` | 8 / 5m | Concurrent downloads and deadline per shared download |
+| `downloads` / `transfer_timeout` | 32 / 5m | Concurrent downloads and deadline per shared download |
+| `repositories[].downloads` | 16 | Per repository, capped by global `downloads` |
+| `queue_size` / `queue_timeout` | 256 / 10s | Waiting jobs and maximum wait per [queue](docs/configuration.md) |
 | `negative_ttl` | 30s | Maximum time to cache a 404. Set to zero to disable |
 | `gc_interval` / `retention` | 1h / 720h | Cleanup interval and expired entry retention outside storage pressure |
 | `metadata_ttl` | 1m | Metadata freshness cap. The quick start sets 5m except for Ubuntu Security. |
@@ -273,11 +275,23 @@ BANDAR_LOG_FORMAT=text BANDAR_LOG_LEVEL=debug docker compose up --wait
 docker compose logs -f bandar
 ```
 
-Set `logging.access: true` to log HTTP status, duration in milliseconds,
-and cache lookup result at info level. A stale or missing cache entry logs
-`miss`, a fresh entry logs `hit`, and uncached proxying logs `bypass`.
-Explicit outage fallback logs `stale`. Requests without a cache decision log `none`. Health and metrics endpoints
-are excluded. Access records omit URLs, client addresses, and headers.
+Access logging is enabled by default on `dev`. Set `logging.access: false`
+to disable it. Beta 5 and earlier require an explicit opt-in and log fewer
+fields. Both JSON and text include the same request details at info level.
+
+```text
+time=2026-12-25T12:00:00Z level=INFO msg="HTTP access" method=GET host=mirror.example.org path=/docker/dists/noble/InRelease repository=docker-ubuntu status=200 duration_ms=12.45 cache_result=hit
+```
+
+The path is the escaped public request path. It can reveal package names
+and versions. Keep credentials out of paths and restrict access to logs.
+The repository field is empty when no repository was selected. Query
+strings, client addresses, cookies and authorization headers are excluded.
+Health, readiness and metrics requests produce no access record.
+
+A stale or missing cache entry logs `miss`, a fresh entry logs `hit`, and
+uncached proxying logs `bypass`. Explicit outage fallback logs `stale`.
+Requests without a cache decision log `none`.
 
 ### Outbound proxy
 

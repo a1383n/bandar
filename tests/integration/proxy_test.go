@@ -48,6 +48,8 @@ func proxy(t testing.TB, dir, origin string, ttl time.Duration) (*gateway.Handle
 	}
 	client := upstream.Client(true, 4)
 	e := cache.New(blobs, metadata, 4, time.Second*5)
+	e.QueueLimit = 256
+	e.QueueTimeout = 10 * time.Second
 	repo := cache.Repository{Identity: "test " + origin, Origin: u, Client: client, Protocol: apt.Adapter{MetadataTTL: ttl}}
 	h := &gateway.Handler{Engine: e, Repositories: map[string]cache.Repository{"test": repo}, Usage: blobs.Usage, MaxArtifactBytes: 10 << 20}
 	return h, func() {
@@ -313,18 +315,21 @@ func TestHTTPAccessLog(t *testing.T) {
 	send := func(path string) {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.Header.Set("Authorization", "Bearer sensitive-token")
+		r.Header.Set("Cookie", "session=private-cookie")
+		r.RemoteAddr = "192.0.2.99:4567"
+		r.Host = "mirror.example:8088"
 		h.ServeHTTP(httptest.NewRecorder(), r)
 	}
-	send("/repositories/test/pool/sensitive-path.deb")
+	send("/repositories/test/pool/example.deb")
 	if logs.Len() != 0 {
-		t.Fatalf("access log enabled by default: %s", &logs)
+		t.Fatalf("access log emitted while disabled: %s", &logs)
 	}
 	h.AccessLog = true
-	for _, path := range []string{"/healthz", "/readyz", "/metrics", "/repositories/test/pool/sensitive-path.deb", "/repositories/test/pool/new.deb", "/repositories/test/pool/new.deb?secret-query=yes"} {
+	for _, path := range []string{"/healthz", "/readyz", "/metrics", "/repositories/test/pool/example.deb", "/repositories/test/pool/new.deb", "/repositories/test/pool/new.deb?secret-query=yes"} {
 		send(path)
 	}
 	raw := logs.String()
-	for _, secret := range []string{"sensitive-token", "sensitive-path", "secret-query"} {
+	for _, secret := range []string{"sensitive-token", "private-cookie", "192.0.2.99", "secret-query"} {
 		if strings.Contains(raw, secret) {
 			t.Fatalf("access log contains %q", secret)
 		}
@@ -334,16 +339,46 @@ func TestHTTPAccessLog(t *testing.T) {
 		t.Fatalf("expected three access records, got %s", raw)
 	}
 	for i, want := range []struct {
-		status int
-		result string
-	}{{200, "hit"}, {200, "miss"}, {400, "none"}} {
+		status             int
+		result, path, repo string
+	}{
+		{200, "hit", "/repositories/test/pool/example.deb", "test"},
+		{200, "miss", "/repositories/test/pool/new.deb", "test"},
+		{400, "none", "/repositories/test/pool/new.deb", ""},
+	} {
 		var record struct {
-			Status   int      `json:"status"`
-			Duration *float64 `json:"duration_ms"`
-			Result   string   `json:"cache_result"`
+			Method, Host, Path, Repository string
+			Status                         int      `json:"status"`
+			Duration                       *float64 `json:"duration_ms"`
+			Result                         string   `json:"cache_result"`
 		}
 		if err := json.Unmarshal([]byte(lines[i]), &record); err != nil || record.Duration == nil || *record.Duration < 0 || record.Status != want.status || record.Result != want.result {
 			t.Fatalf("unexpected access record %s: %v", lines[i], err)
 		}
+		if record.Method != "GET" || record.Host != "mirror.example:8088" || record.Path != want.path || record.Repository != want.repo {
+			t.Errorf("unexpected routing fields: %s", lines[i])
+		}
+	}
+
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	logs.Reset()
+	repo := h.Repositories["test"]
+	repo.Host, repo.Path = "mirror.example", "/docker/"
+	h.Repositories["test"] = repo
+	send("/docker/pool/example.deb")
+	line := logs.String()
+	for _, field := range []string{"method=GET", "host=mirror.example:8088", "path=/docker/pool/example.deb", "repository=test", "status=200", "cache_result=hit"} {
+		if !strings.Contains(line, field) {
+			t.Errorf("missing %s in %s", field, line)
+		}
+	}
+	if strings.Contains(line, "sensitive-token") || strings.Contains(line, "private-cookie") || strings.Contains(line, "192.0.2.99") {
+		t.Fatal("private fields in text log")
+	}
+
+	logs.Reset()
+	send("/docker/pool/" + strings.Repeat("x", 4096) + "?secret-query=yes")
+	if !strings.Contains(logs.String(), "path=[omitted]") || strings.Contains(logs.String(), "secret-query") {
+		t.Fatal("oversized request path or query logged")
 	}
 }

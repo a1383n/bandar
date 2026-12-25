@@ -149,6 +149,8 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 		return err
 	}
 	engine := cache.New(blobs, metadata, cfg.Downloads, cfg.TransferTimeout)
+	engine.QueueLimit = cfg.QueueSize
+	engine.QueueTimeout = cfg.QueueTimeout
 	engine.NegativeTTL = cfg.NegativeTTL
 	defer engine.Close()
 	handler := &gateway.Handler{Monitor: gateway.Monitor{Data: cfg.Data, Version: version, Capacity: cfg.MaxStorageBytes, Inventory: metadata.Inventory}, AdminToken: os.Getenv("BANDAR_ADMIN_TOKEN"), AccessLog: cfg.Logging.Access, Engine: engine, Repositories: repositories, Usage: blobs.Usage, MaxArtifactBytes: cfg.MaxArtifactBytes}
@@ -182,7 +184,7 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 	// Compiling the embedded SQLite runtime leaves a large temporary heap.
 	// Return it once before accepting traffic, outside the request path.
 	debug.FreeOSMemory()
-	server := &http.Server{Addr: cfg.Listen, Handler: handler, ConnState: handler.Monitor.ConnState, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
+	server := &http.Server{Addr: cfg.Listen, Handler: handler, ConnState: handler.Monitor.ConnState, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: cfg.TransferTimeout + 2*cfg.QueueTimeout + time.Minute, MaxHeaderBytes: 16 << 10}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
@@ -252,7 +254,12 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 		if err != nil {
 			return nil, err
 		}
-		client := upstream.ClientWithProxy(repo.AllowPrivate, min(cfg.Downloads, 4), proxy, cfg.Proxy.ExcludeDomains)
+		limit := repo.Downloads
+		if limit == 0 {
+			limit = 16
+		}
+		limit = min(cfg.Downloads, limit)
+		client := upstream.ClientWithProxy(repo.AllowPrivate, limit, proxy, cfg.Proxy.ExcludeDomains)
 		aptPolicy := apt.Adapter{MetadataTTL: repo.MetadataTTL, RequireValidUntil: repo.RequireValidUntil}
 		var trust string
 		if repo.Keyring != "" {
@@ -289,7 +296,7 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 				return nil, fmt.Errorf("invalid prefetch target for %s", repo.Name)
 			}
 		}
-		repositories[repo.Name] = cache.Repository{Path: repo.Path, PublicURL: repo.PublicURL, Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
+		repositories[repo.Name] = cache.Repository{Path: repo.Path, PublicURL: repo.PublicURL, Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, limit)}
 	}
 	return repositories, nil
 }
