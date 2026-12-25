@@ -45,36 +45,69 @@ before moving shared runners.
 
 ## Quick start
 
-For a server deployment, use the [production guide](docs/production.md).
+Save this as `compose.yaml` and run `docker compose up -d --wait` with
+Docker Compose v2.23.1 or later. Open [Bandar](http://127.0.0.1:8088/).
 
-With Git and Docker Compose v2, clone the project and copy [the starter file](bandar.example.yaml) once.
-It includes working examples for all five repository types. Keep the entries
-you need in `bandar.yaml`. Git ignores this file and Docker excludes it from
-the image build.
+```yaml
+services:
+  bandar:
+    image: ghcr.io/a1383n/bandar:0.1.0-beta.3
+    ports:
+      - "${BANDAR_BIND:-127.0.0.1}:${BANDAR_PORT:-8088}:8080"
+    environment:
+      - BANDAR_PROXY_URL
+      - BANDAR_PROXY_EXCLUDE_DOMAINS
+      - BANDAR_LOG_FORMAT
+      - BANDAR_LOG_LEVEL
+    volumes:
+      - bandar-data:/data
+    configs:
+      - source: bandar
+        target: /etc/bandar.yaml
+    restart: unless-stopped
+    stop_grace_period: 20s
 
-```sh
-git clone --branch dev https://github.com/a1383n/bandar.git
-cd bandar
-cp bandar.example.yaml bandar.yaml
-docker compose up -d --build --wait
+volumes:
+  bandar-data:
+
+configs:
+  bandar:
+    content: |
+      repositories:
+        - name: debian
+          type: apt
+          upstream: https://deb.debian.org/debian
+          metadata_ttl: 5m
+        - name: ubuntu
+          type: apt
+          upstream: https://archive.ubuntu.com/ubuntu
+          metadata_ttl: 5m
+        - name: ubuntu-security
+          type: apt
+          upstream: https://security.ubuntu.com/ubuntu
+          metadata_ttl: 1m
+        - name: alpine
+          type: alpine
+          upstream: https://dl-cdn.alpinelinux.org/alpine
+          metadata_ttl: 5m
+        - name: npm
+          type: npm
+          upstream: https://registry.npmjs.org
+          metadata_ttl: 5m
+        - name: composer
+          type: composer
+          upstream: https://repo.packagist.org
+          metadata_ttl: 5m
+        - name: dockerhub
+          type: docker
+          upstream: https://registry-1.docker.io
+          metadata_ttl: 5m
 ```
-
-Open [the service page](http://127.0.0.1:8088/) to see the running version.
-With the starter file, fetch Debian metadata twice to check the cache.
-
-```sh
-url=http://127.0.0.1:8088/repositories/debian/dists/stable/InRelease
-curl -fsS "$url" -o /dev/null
-curl -fsS "$url" -o /dev/null
-docker compose logs --tail 10 bandar
-```
-
-On an empty cache, look for two HTTP 200 records with `"cache_result":"miss"`
-followed by `"cache_result":"hit"`. The second request used the local copy.
 
 ### Add a repository
 
-Append a block under the existing `repositories:` list in `bandar.yaml`.
+Append an entry under `repositories:` in `compose.yaml`, matching the indentation
+of the other entries.
 For example, add another public npm registry under your own route.
 
 ```yaml
@@ -196,7 +229,8 @@ are cached. Search bypasses storage. Publish, login and audit are unsupported.
 
 ## Configuration
 
-Compose mounts `./bandar.yaml` read-only. A missing file stops startup.
+The quick start embeds the configuration in `compose.yaml`. The repository’s
+[Compose file](compose.yaml) mounts `./bandar.yaml` read-only. A missing file stops startup.
 The [template](bandar.example.yaml) documents the available limits.
 Unknown fields and invalid limits are rejected.
 
@@ -323,7 +357,7 @@ make build
 ```
 
 The standalone binary reads `bandar.yaml` from the working directory.
-Use the [starter file](#quick-start) and port **8080** for standalone clients.
+Use the [starter file](bandar.example.yaml) and port **8080** for standalone clients.
 
 ## Contributing
 
