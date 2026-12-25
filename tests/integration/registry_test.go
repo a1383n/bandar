@@ -109,6 +109,21 @@ func TestRegistryRoutingAndIntegrity(t *testing.T) {
 	if code, body := get(base + "-/v1/search?text=pkg"); code != 200 || body != "{}" {
 		t.Fatalf("search %d %s", code, body)
 	}
+	repo.Path = "/packages/js/"
+	h.Repositories["test"] = repo
+	custom := host + "packages/js/"
+	if code, body := get(link(custom+"@scope%2fpkg", custom)); code != 200 || body != data {
+		t.Fatalf("custom archive %d %s", code, body)
+	}
+	if gets.Load() != 1 || downloads.Load() != 2 {
+		t.Fatal("mount changed cache identity")
+	}
+	for _, target := range []string{base + "@scope/pkg", host + "@scope/pkg", "http://localhost/packages/js/@scope/pkg"} {
+		if code, _ := get(target); code < 400 {
+			t.Errorf("unexpected alias %s", target)
+		}
+	}
+	repo.Path = ""
 	repo.PublicURL = "https://public.example.org/js/"
 	h.Repositories["test"] = repo
 	link(host+"@scope/pkg", repo.PublicURL)

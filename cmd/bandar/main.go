@@ -289,7 +289,7 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 				return nil, fmt.Errorf("invalid prefetch target for %s", repo.Name)
 			}
 		}
-		repositories[repo.Name] = cache.Repository{PublicURL: repo.PublicURL, Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
+		repositories[repo.Name] = cache.Repository{Path: repo.Path, PublicURL: repo.PublicURL, Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, min(cfg.Downloads, 4))}
 	}
 	return repositories, nil
 }

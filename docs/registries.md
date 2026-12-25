@@ -52,7 +52,9 @@ repositories:
     metadata_ttl: 5m
 ```
 
-- Path access uses `/repositories/<name>/`. Optional `host` also enables
+- With a [custom path](configuration.md#repository-routing), use that prefix
+  for both client requests and public URLs.
+- Without a custom path, access uses `/repositories/<name>/`. Optional `host` also enables
   access at the root of that DNS name. Configure DNS and TLS separately.
 - Set `public_url` to the complete client-facing repository root, including
   any prefix, for example `https://packages.example.org/repositories/npm/`.
