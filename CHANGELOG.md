@@ -1,3 +1,9 @@
+# [0.1.0-beta.5](https://github.com/a1383n/bandar/compare/v0.1.0-beta.4...v0.1.0-beta.5) (2026-12-25)
+
+### Features
+
+* **gateway:** support repository routing by host and path ([4464c9d](https://github.com/a1383n/bandar/commit/4464c9d3711d03b9a3c2bac83809e802fd1683ed))
+
 # [0.1.0-beta.4](https://github.com/a1383n/bandar/compare/v0.1.0-beta.3...v0.1.0-beta.4) (2026-12-23)
 
 ### Features
