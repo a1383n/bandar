@@ -125,9 +125,10 @@ YAML or environment variables. Domain exclusions retain direct dialing.
 Logs default to JSON at info level. YAML and environment settings can select
 text output and debug, info, warn, or error verbosity.
 
-Optional HTTP access logs are available through `logging.access`. They record
-status, elapsed time, and the cache lookup result at info level. Health and
-metrics endpoints are excluded.
+Access logs on dev default to enabled. Both formats record method, host,
+escaped path, selected repository, status, duration and cache result.
+Set `logging.access: false` to opt out. Health, readiness and metrics
+endpoints are excluded. See the [verification record](plans/access-logs.md).
 
 ## Release automation
 

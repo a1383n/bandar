@@ -97,8 +97,15 @@ func TestLoggingOverrides(t *testing.T) {
 	t.Setenv("BANDAR_LOG_FORMAT", "text")
 	t.Setenv("BANDAR_LOG_LEVEL", "WARN")
 	cfg, err := Load(file)
-	if err != nil || cfg.Logging != (Logging{Format: "text", Level: "warn"}) {
+	if err != nil || cfg.Logging != (Logging{Format: "text", Level: "warn", Access: true}) {
 		t.Fatalf("logging %+v: %v", cfg.Logging, err)
+	}
+	disabled := strings.Replace(content, "logging:", "logging:\n  access: false", 1)
+	if err := os.WriteFile(file, []byte(disabled), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := Load(file); err != nil || cfg.Logging.Access {
+		t.Fatalf("explicit access opt-out: %v", err)
 	}
 	t.Setenv("BANDAR_LOG_LEVEL", "unknown")
 	if _, err = Load(file); err == nil {

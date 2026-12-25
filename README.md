@@ -273,11 +273,23 @@ BANDAR_LOG_FORMAT=text BANDAR_LOG_LEVEL=debug docker compose up --wait
 docker compose logs -f bandar
 ```
 
-Set `logging.access: true` to log HTTP status, duration in milliseconds,
-and cache lookup result at info level. A stale or missing cache entry logs
-`miss`, a fresh entry logs `hit`, and uncached proxying logs `bypass`.
-Explicit outage fallback logs `stale`. Requests without a cache decision log `none`. Health and metrics endpoints
-are excluded. Access records omit URLs, client addresses, and headers.
+Access logging is enabled by default on `dev`. Set `logging.access: false`
+to disable it. Beta 5 and earlier require an explicit opt-in and log fewer
+fields. Both JSON and text include the same request details at info level.
+
+```text
+time=2026-12-25T12:00:00Z level=INFO msg="HTTP access" method=GET host=mirror.example.org path=/docker/dists/noble/InRelease repository=docker-ubuntu status=200 duration_ms=12.45 cache_result=hit
+```
+
+The path is the escaped public request path. It can reveal package names
+and versions. Keep credentials out of paths and restrict access to logs.
+The repository field is empty when no repository was selected. Query
+strings, client addresses, cookies and authorization headers are excluded.
+Health, readiness and metrics requests produce no access record.
+
+A stale or missing cache entry logs `miss`, a fresh entry logs `hit`, and
+uncached proxying logs `bypass`. Explicit outage fallback logs `stale`.
+Requests without a cache decision log `none`.
 
 ### Outbound proxy
 

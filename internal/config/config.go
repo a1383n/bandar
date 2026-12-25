@@ -60,7 +60,7 @@ type Config struct {
 var repoName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func Load(path string) (Config, error) {
-	c := Config{Logging: Logging{Format: "json", Level: "info"}, Listen: "127.0.0.1:8080", Data: "./data", MaxArtifactBytes: 1 << 30, MaxStorageBytes: 20 << 30, Downloads: 8, NegativeTTL: 30 * time.Second, TransferTimeout: 5 * time.Minute, GCInterval: time.Hour, Retention: 30 * 24 * time.Hour}
+	c := Config{Logging: Logging{Format: "json", Level: "info", Access: true}, Listen: "127.0.0.1:8080", Data: "./data", MaxArtifactBytes: 1 << 30, MaxStorageBytes: 20 << 30, Downloads: 8, NegativeTTL: 30 * time.Second, TransferTimeout: 5 * time.Minute, GCInterval: time.Hour, Retention: 30 * 24 * time.Hour}
 	f, err := os.Open(path)
 	if err != nil {
 		return c, err

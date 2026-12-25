@@ -33,7 +33,7 @@ Dots indicate nested YAML fields. See the [example](#example-configuration) belo
 | --- | --- | --- |
 | `logging.format` | `json` | `json` or `text` |
 | `logging.level` | `info` | `debug`, `info`, `warn` or `error` |
-| `logging.access` | `false` | Emit [access records](../README.md#logging) at info level |
+| `logging.access` | `true` | Emit [access records](../README.md#logging) including host and path at info level. Set to `false` to disable. Beta 5 and earlier default to `false` |
 | `proxy.url` | `""` | Direct by default. Accepts `http`, `https`, `socks5` and `socks5h` |
 | `proxy.exclude_domains` | `[]` | Bypass the proxy for these domains and their subdomains |
 
