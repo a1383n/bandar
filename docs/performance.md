@@ -39,7 +39,8 @@ derive network capacity, peak memory or request percentiles from this table.
 
 ## Concurrent requests
 
-One `make stress` run on the same host used a 64 KiB response, an
+Before [download queueing](development/plans/download-queue.md), one
+`make stress` run on the same host used a 64 KiB response, an
 artificial 75 ms origin delay and a local HTTP listener. Each row started
 1,000 requests together. Every successful response matched the fixture.
 

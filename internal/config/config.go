@@ -16,6 +16,7 @@ import (
 )
 
 type Repository struct {
+	Downloads         int           `yaml:"downloads"`
 	Path              string        `yaml:"path"`
 	PublicURL         string        `yaml:"public_url"`
 	Host              string        `yaml:"host"`
@@ -43,6 +44,8 @@ type Logging struct {
 }
 
 type Config struct {
+	QueueSize        int           `yaml:"queue_size"`
+	QueueTimeout     time.Duration `yaml:"queue_timeout"`
 	Logging          Logging       `yaml:"logging"`
 	Proxy            Proxy         `yaml:"proxy"`
 	NegativeTTL      time.Duration `yaml:"negative_ttl"`
@@ -60,7 +63,7 @@ type Config struct {
 var repoName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func Load(path string) (Config, error) {
-	c := Config{Logging: Logging{Format: "json", Level: "info", Access: true}, Listen: "127.0.0.1:8080", Data: "./data", MaxArtifactBytes: 1 << 30, MaxStorageBytes: 20 << 30, Downloads: 8, NegativeTTL: 30 * time.Second, TransferTimeout: 5 * time.Minute, GCInterval: time.Hour, Retention: 30 * 24 * time.Hour}
+	c := Config{Logging: Logging{Format: "json", Level: "info", Access: true}, Listen: "127.0.0.1:8080", Data: "./data", MaxArtifactBytes: 1 << 30, MaxStorageBytes: 20 << 30, Downloads: 32, QueueSize: 256, QueueTimeout: 10 * time.Second, NegativeTTL: 30 * time.Second, TransferTimeout: 5 * time.Minute, GCInterval: time.Hour, Retention: 30 * 24 * time.Hour}
 	f, err := os.Open(path)
 	if err != nil {
 		return c, err
@@ -117,6 +120,9 @@ func Load(path string) (Config, error) {
 	if err := c.Proxy.validate(); err != nil {
 		return c, err
 	}
+	if c.QueueSize < 0 || c.QueueSize > 4096 || c.QueueTimeout <= 0 || c.QueueTimeout > time.Minute {
+		return c, errors.New("invalid download queue limits")
+	}
 	if strings.TrimSpace(c.Listen) == "" || strings.TrimSpace(c.Data) == "" || c.MaxArtifactBytes < 1 || c.MaxArtifactBytes >= 1<<50 || c.MaxStorageBytes < c.MaxArtifactBytes || c.Downloads < 1 || c.Downloads > 128 || c.TransferTimeout <= 0 || c.TransferTimeout > 24*time.Hour || c.GCInterval < time.Second || c.Retention < time.Second || c.NegativeTTL < 0 || c.NegativeTTL > time.Hour {
 		return c, errors.New("invalid server or storage limits")
 	}
@@ -134,6 +140,9 @@ func Load(path string) (Config, error) {
 	seen := map[string]bool{}
 	for i := range c.Repositories {
 		r := &c.Repositories[i]
+		if r.Downloads < 0 || r.Downloads > 128 {
+			return c, fmt.Errorf("invalid downloads at index %d", i)
+		}
 		packages := r.Type == "npm" || r.Type == "composer"
 		if !repoName.MatchString(r.Name) || seen[r.Name] || (!packages && r.Type != "apt" && r.Type != "docker" && r.Type != "alpine") {
 			return c, fmt.Errorf("invalid repository name or protocol at index %d", i)

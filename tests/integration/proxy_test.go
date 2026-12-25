@@ -48,6 +48,8 @@ func proxy(t testing.TB, dir, origin string, ttl time.Duration) (*gateway.Handle
 	}
 	client := upstream.Client(true, 4)
 	e := cache.New(blobs, metadata, 4, time.Second*5)
+	e.QueueLimit = 256
+	e.QueueTimeout = 10 * time.Second
 	repo := cache.Repository{Identity: "test " + origin, Origin: u, Client: client, Protocol: apt.Adapter{MetadataTTL: ttl}}
 	h := &gateway.Handler{Engine: e, Repositories: map[string]cache.Repository{"test": repo}, Usage: blobs.Usage, MaxArtifactBytes: 10 << 20}
 	return h, func() {

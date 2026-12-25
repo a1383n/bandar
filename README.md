@@ -32,7 +32,7 @@ private registries and arbitrary URL forwarding are outside its scope.
 
 - **Cold cache.** The first request needs upstream access. Concurrent
   requests for the same object can share one download. Distinct downloads
-  compete for a bounded number of slots.
+  wait in a bounded queue when all eligible download slots are in use.
 - **Warm cache.** Fresh files are served locally. Identical bytes can share
   disk space even when repository entries have different expiry times.
 - **Expired entry.** A revalidation can still contact the origin. A warm
@@ -245,7 +245,9 @@ Unknown fields and invalid limits are rejected.
 | `listen` / `data` | `127.0.0.1:8080` / `./data` | Standalone listener and storage directory |
 | `max_artifact_bytes` | 1 GiB | Maximum size of one artifact |
 | `max_storage_bytes` | 20 GiB | Blob and staging budget |
-| `downloads` / `transfer_timeout` | 8 / 5m | Concurrent downloads and deadline per shared download |
+| `downloads` / `transfer_timeout` | 32 / 5m | Concurrent downloads and deadline per shared download |
+| `repositories[].downloads` | 16 | Per repository, capped by global `downloads` |
+| `queue_size` / `queue_timeout` | 256 / 10s | Waiting jobs and maximum wait per [queue](docs/configuration.md) |
 | `negative_ttl` | 30s | Maximum time to cache a 404. Set to zero to disable |
 | `gc_interval` / `retention` | 1h / 720h | Cleanup interval and expired entry retention outside storage pressure |
 | `metadata_ttl` | 1m | Metadata freshness cap. The quick start sets 5m except for Ubuntu Security. |

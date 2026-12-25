@@ -80,7 +80,10 @@ repair and the limits of local corruption detection.
 A cache hit avoids an origin transfer but still requires lookup and response
 work. Registry metadata can incur JSON parsing and rendering on every hit.
 Equivalent misses share upstream work. Distinct fills consume separate
-download slots and staging capacity. A cold HEAD can require the complete
+download slots and staging capacity. A bounded queue admits the oldest
+fill or bypass request with both global and repository capacity available.
+A separate bounded queue limits concurrent registry rendering on hits
+and misses. See [queue settings](../configuration.md). A cold HEAD can require the complete
 artifact. A slow reader can hold a lease that delays garbage collection.
 
 For example, two builders requesting the same layer through one repository

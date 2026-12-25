@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 )
 
 type Handler struct {
-	rendering        atomic.Int32
+	renderOnce       sync.Once
+	renderSlots      chan struct{}
+	renderWaiting    atomic.Int32
 	Monitor          Monitor
 	AdminToken       string
 	AccessLog        bool

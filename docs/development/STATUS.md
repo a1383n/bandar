@@ -1,5 +1,12 @@
 # Project status
 
+## Download queues on dev
+
+[Admission settings](../configuration.md) default to 32 downloads globally
+and 16 per repository. Explicit global limits still apply. Downloads and
+registry metadata rendering have separate bounded queues. See the
+[burst results](plans/download-queue.md).
+
 ## Repository routing on dev
 
 [Custom paths and hosts](../configuration.md#repository-routing) support

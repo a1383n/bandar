@@ -19,6 +19,13 @@ func TestLoad(t *testing.T) {
 		valid      bool
 	}{
 		{"valid", base, true},
+		{"no queue", "queue_size: 0\n" + base, true},
+		{"queue negative", "queue_size: -1\n" + base, false},
+		{"queue large", "queue_size: 4097\n" + base, false},
+		{"no timeout", "queue_timeout: 0s\n" + base, false},
+		{"long timeout", "queue_timeout: 61s\n" + base, false},
+		{"repository limit", base + "    downloads: 24\n", true},
+		{"invalid repository limit", base + "    downloads: 129\n", false},
 		{"alpine", alpine, true},
 		{"alpine host", alpine + "    host: example.org\n", true},
 		{"alpine public URL", alpine + "    public_url: https://example.org\n", false},
@@ -57,6 +64,9 @@ func TestLoad(t *testing.T) {
 			cfg, err := Load(file)
 			if (err == nil) != tc.valid {
 				t.Fatalf("Load returned %v", err)
+			}
+			if tc.name == "valid" && (cfg.Downloads != 32 || cfg.QueueSize != 256 || cfg.QueueTimeout != 10*time.Second) {
+				t.Fatal("unexpected admission defaults")
 			}
 			if tc.valid && (cfg.Listen != "127.0.0.1:8081" || cfg.Data != "cache" || cfg.Repositories[0].MetadataTTL != 2*time.Minute) {
 				t.Fatalf("unexpected config %+v", cfg)

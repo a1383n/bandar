@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -59,13 +60,37 @@ func packageRoute(r *http.Request, repo cache.Repository, renderer packageRender
 	return name, path, scheme + r.Host + prefix, true
 }
 
+// Keep large JSON buffers bounded independently of upstream concurrency.
+func (h *Handler) acquireRender(ctx context.Context) bool {
+	h.renderOnce.Do(func() { h.renderSlots = make(chan struct{}, 4) })
+	select {
+	case h.renderSlots <- struct{}{}:
+		return true
+	default:
+	}
+	waiting := h.renderWaiting.Add(1)
+	defer h.renderWaiting.Add(-1)
+	if int(waiting) > h.Engine.QueueLimit {
+		return false
+	}
+	timer := time.NewTimer(h.Engine.QueueTimeout)
+	defer timer.Stop()
+	select {
+	case h.renderSlots <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
+}
+
 func (h *Handler) renderMetadata(w http.ResponseWriter, r *http.Request, a packageRenderer, path, base string, file io.Reader, m *cache.RepositoryMetrics) {
-	active := h.rendering.Add(1)
-	defer h.rendering.Add(-1)
-	if active > 4 {
+	if !h.acquireRender(r.Context()) {
 		busy(w)
 		return
 	}
+	defer func() { <-h.renderSlots }()
 	data, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
 	if err == nil {
 		data, err = a.Render(path, data, base)
