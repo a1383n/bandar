@@ -1,3 +1,10 @@
+# [0.1.0-beta.6](https://github.com/a1383n/bandar/compare/v0.1.0-beta.5...v0.1.0-beta.6) (2026-12-25)
+
+### Features
+
+* **cache:** queue burst traffic and configure per-repository download limits ([b225ccd](https://github.com/a1383n/bandar/commit/b225ccda3df657d19239ee65f95071c45544a75e))
+* **logging:** enable HTTP access logs with request and repository details by default ([d6641bb](https://github.com/a1383n/bandar/commit/d6641bb012dc6ad98f8b43c7897301d09ce3bb3c))
+
 # [0.1.0-beta.5](https://github.com/a1383n/bandar/compare/v0.1.0-beta.4...v0.1.0-beta.5) (2026-12-25)
 
 ### Features
