@@ -84,18 +84,15 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, cacheResult *str
 		return
 	}
 	registry := strings.HasPrefix(r.URL.Path, "/v2/")
-	name, path, ok := parseRoute(r)
-	base := ""
-	if !registry {
-		if n, p, b, matched := h.packageRoute(r); matched {
-			name, path, base, ok = n, p, b, b != ""
-		}
+	var name, path, base string
+	var ok bool
+	host := r.Host
+	if v, _, err := net.SplitHostPort(host); err == nil {
+		host = v
 	}
-	if registry {
-		host := r.Host
-		if v, _, err := net.SplitHostPort(host); err == nil {
-			host = v
-		}
+	if !registry {
+		name, path, base, ok = h.repositoryRoute(r, host)
+	} else {
 		for n, repo := range h.Repositories {
 			if repo.Protocol.Name() == "docker" && (repo.Host == "" || strings.EqualFold(repo.Host, host)) {
 				name, path, ok = n, strings.TrimPrefix(r.URL.Path, "/"), r.URL.RawQuery == "" && !r.URL.ForceQuery && r.URL.RawPath == "" && len(r.URL.Path) <= 4096
@@ -245,29 +242,80 @@ func busy(w http.ResponseWriter) {
 	http.Error(w, "cache busy", http.StatusServiceUnavailable)
 }
 
-func parseRoute(r *http.Request) (string, string, bool) {
-	const prefix = "/repositories/"
-	if !strings.HasPrefix(r.URL.Path, prefix) || r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.URL.Path) > 4096 {
+// Named routes use a direct lookup. Custom prefixes are disjoint by
+// configuration and the repository count is bounded at 256.
+func (h *Handler) repositoryRoute(r *http.Request, host string) (string, string, string, bool) {
+	full := r.URL.Path
+	if !strings.HasPrefix(full, "/") {
+		return "", "", "", false
+	}
+	var name, prefix, path string
+	if n, suffix, named := splitNamedRoute(full); named {
+		name, path = n, suffix
+		repo := h.Repositories[name]
+		_, packages := repo.Protocol.(packageRenderer)
+		// Preserve named access for legacy npm and Composer host aliases.
+		if repo.Path != "" || (!packages && repo.Host != "" && !strings.EqualFold(host, repo.Host)) {
+			return "", "", "", false
+		}
+		prefix = full[:len(full)-len(path)]
+	} else {
+		first, _, _ := strings.Cut(full[1:], "/")
+		switch first {
+		case "admin", "healthz", "readyz", "metrics", "repositories", "v2":
+			return "", "", "", false
+		}
+		for n, repo := range h.Repositories {
+			if repo.Host != "" && !strings.EqualFold(host, repo.Host) {
+				continue
+			}
+			mount := repo.Path
+			if mount == "" {
+				if _, packages := repo.Protocol.(packageRenderer); !packages || repo.Host == "" {
+					continue
+				}
+				mount = "/"
+			}
+			if suffix, match := strings.CutPrefix(full, mount); match {
+				name, prefix, path = n, mount, suffix
+				break
+			}
+		}
+		if name == "" {
+			return "", "", "", false
+		}
+	}
+	repo := h.Repositories[name]
+	if renderer, ok := repo.Protocol.(packageRenderer); ok {
+		return packageRoute(r, repo, renderer, host, name, prefix, path)
+	}
+	return name, path, "", validPath(r, path)
+}
+
+func splitNamedRoute(full string) (string, string, bool) {
+	rest, ok := strings.CutPrefix(full, "/repositories/")
+	if !ok {
 		return "", "", false
 	}
-	if strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
-		return "", "", false
-	}
-	name, path, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, prefix), "/")
-	if !ok || name == "" {
-		return "", "", false
+	name, path, ok := strings.Cut(rest, "/")
+	return name, path, ok && name != ""
+}
+
+func validPath(r *http.Request, path string) bool {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.URL.Path) > 4096 || strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
+		return false
 	}
 	for part := range strings.SplitSeq(path, "/") {
 		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\%?#") {
-			return "", "", false
+			return false
 		}
 		for _, c := range part {
 			if c < 32 || c == 127 {
-				return "", "", false
+				return false
 			}
 		}
 	}
-	return name, path, true
+	return true
 }
 
 type statusWriter struct {

@@ -1,5 +1,12 @@
 # Project status
 
+## Repository routing on dev
+
+[Custom paths and hosts](../configuration.md#repository-routing) support
+multiple archives on one domain. Beta 3 predates this change. Local tests
+cover path replacement, host isolation and registry links. See the
+[verification record](plans/repository-routes.md).
+
 ## Local repository configuration
 
 The [quick start](../../README.md#quick-start) embeds YAML in Compose.

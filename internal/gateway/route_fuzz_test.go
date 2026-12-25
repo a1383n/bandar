@@ -11,7 +11,7 @@ func FuzzRepositoryRoute(f *testing.F) {
 	f.Add("dists/stable/main/binary-amd64/Packages.gz")
 	f.Fuzz(func(t *testing.T, path string) {
 		u := &url.URL{Path: "/repositories/test/" + path}
-		name, got, ok := parseRoute(&http.Request{URL: u})
+		name, got, _, ok := (&Handler{}).repositoryRoute(&http.Request{URL: u}, "localhost")
 		if !ok {
 			return
 		}

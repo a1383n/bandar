@@ -20,7 +20,7 @@ func TestLoad(t *testing.T) {
 	}{
 		{"valid", base, true},
 		{"alpine", alpine, true},
-		{"alpine host", alpine + "    host: example.org\n", false},
+		{"alpine host", alpine + "    host: example.org\n", true},
 		{"alpine public URL", alpine + "    public_url: https://example.org\n", false},
 		{"alpine keyring", alpine + "    keyring: keys\n", false},
 		{"alpine expiry", alpine + "    require_valid_until: true\n", false},
@@ -39,6 +39,7 @@ func TestLoad(t *testing.T) {
 		{"stale bound", base + "    stale_if_error: 25h\n", false},
 		{"prefetch missing interval", base + "    prefetch: [pool/a]\n", false},
 		{"duplicate registry", base + docker + strings.Replace(docker, "name: hub", "name: second", 1), false},
+		{"docker path", base + docker + "    path: /docker\n", false},
 		{"docker keyring", base + docker + "    keyring: file\n", false},
 		{"docker prefix", base + strings.Replace(docker, ".io", ".io/path", 1), false},
 		{"unknown", base + "surprise: true\n", false},
@@ -102,5 +103,38 @@ func TestLoggingOverrides(t *testing.T) {
 	t.Setenv("BANDAR_LOG_LEVEL", "unknown")
 	if _, err = Load(file); err == nil {
 		t.Fatal("invalid logging level accepted")
+	}
+}
+
+func TestRepositoryRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		a, b  string
+		valid bool
+	}{
+		{"host: mirror.example, path: /alpine", "host: MIRROR.example, path: /docker/ubuntu", true},
+		{"path: /a", "path: /ab", true},
+		{"host: a.example, path: /linux", "host: b.example, path: /linux", true},
+		{"host: a.example, path: /", "host: b.example, path: /linux", true},
+		{"host: a.example, path: /linux", "host: A.example, path: /linux/", false},
+		{"path: /linux", "host: a.example, path: /linux/apt", false},
+		{"path: /", "path: /apt", false},
+		{"host: bad:80", "path: /apt", false},
+		{"path: /admin/x", "path: /apt", false},
+		{"path: /v2", "path: /apt", false},
+		{"path: /repositories/test", "path: /apt", false},
+		{"path: /metrics", "path: /apt", false},
+		{"path: //", "path: /apt", false},
+		{"path: /x/../y", "path: /apt", false},
+		{"path: /x%2fy", "path: /apt", false},
+		{"path: relative", "path: /apt", false},
+	} {
+		file := filepath.Join(t.TempDir(), "routes.yaml")
+		body := "repositories:\n  - {name: one, type: alpine, upstream: https://one.example, " + tc.a + "}\n  - {name: two, type: apt, upstream: https://two.example, " + tc.b + "}\n"
+		if err := os.WriteFile(file, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(file); (err == nil) != tc.valid {
+			t.Errorf("%s + %s: %v", tc.a, tc.b, err)
+		}
 	}
 }

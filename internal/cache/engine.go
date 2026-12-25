@@ -49,6 +49,7 @@ type responseVerifier interface {
 }
 
 type Repository struct {
+	Path         string // Public mount prefix, independent of cache identity.
 	PublicURL    string
 	Host         string
 	StaleIfError time.Duration

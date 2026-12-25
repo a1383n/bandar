@@ -16,6 +16,7 @@ import (
 )
 
 type Repository struct {
+	Path              string        `yaml:"path"`
 	PublicURL         string        `yaml:"public_url"`
 	Host              string        `yaml:"host"`
 	StaleIfError      time.Duration `yaml:"stale_if_error"`
@@ -130,7 +131,6 @@ func Load(path string) (Config, error) {
 		return c, errors.New("configure 1 to 256 repositories")
 	}
 	hosts := map[string]bool{}
-	named := map[string]bool{}
 	seen := map[string]bool{}
 	for i := range c.Repositories {
 		r := &c.Repositories[i]
@@ -163,22 +163,10 @@ func Load(path string) (Config, error) {
 				}
 			}
 		}
+		if err := r.validateRoute(c.Repositories[:i]); err != nil {
+			return c, fmt.Errorf("repository %s: %w", r.Name, err)
+		}
 		if packages || r.Type == "docker" {
-			r.Host = strings.ToLower(r.Host)
-			if r.Host != "" {
-				if named[r.Host] {
-					return c, errors.New("duplicate repository host")
-				}
-				named[r.Host] = true
-				if len(r.Host) > 253 {
-					return c, errors.New("registry hostname too long")
-				}
-				for part := range strings.SplitSeq(r.Host, ".") {
-					if !domainLabel.MatchString(part) {
-						return c, errors.New("invalid registry hostname")
-					}
-				}
-			}
 			if packages {
 				if r.Keyring != "" || r.RequireValidUntil || u.RawPath != "" || (u.Scheme != "https" && !r.AllowPrivate) {
 					return c, errors.New("invalid package registry")
@@ -189,8 +177,6 @@ func Load(path string) (Config, error) {
 			if !packages {
 				hosts[r.Host] = true
 			}
-		} else if r.Host != "" {
-			return c, errors.New("host requires docker, npm or composer")
 		}
 		if r.StaleIfError < 0 || r.StaleIfError > 24*time.Hour || len(r.Prefetch) > 32 || (len(r.Prefetch) > 0 && r.RefreshInterval < time.Minute) || (len(r.Prefetch) == 0 && r.RefreshInterval != 0) {
 			return c, errors.New("invalid stale or prefetch settings")
@@ -238,4 +224,64 @@ func (p *Proxy) validate() error {
 		p.ExcludeDomains[i] = domain
 	}
 	return nil
+}
+
+// A trailing slash makes prefix comparisons respect segment boundaries.
+var mountPath = regexp.MustCompile(`^(/[a-zA-Z0-9._~-]+)+/?$`)
+
+func (r *Repository) validateRoute(previous []Repository) error {
+	r.Host = strings.ToLower(r.Host)
+	if r.Host != "" {
+		if len(r.Host) > 253 {
+			return errors.New("repository hostname too long")
+		}
+		for label := range strings.SplitSeq(r.Host, ".") {
+			if !domainLabel.MatchString(label) {
+				return errors.New("invalid repository hostname")
+			}
+		}
+	}
+	if r.Path != "" {
+		if r.Type == "docker" {
+			return errors.New("Docker uses the fixed /v2/ path")
+		}
+		if r.Path != "/" {
+			if len(r.Path) > 4094 || !mountPath.MatchString(r.Path) {
+				return errors.New("invalid repository path")
+			}
+			r.Path = strings.TrimSuffix(r.Path, "/") + "/"
+			for part := range strings.SplitSeq(r.Path, "/") {
+				if part == "." || part == ".." {
+					return errors.New("invalid repository path segment")
+				}
+			}
+			first, _, _ := strings.Cut(r.Path[1:], "/")
+			switch first {
+			case "repositories", "admin", "healthz", "readyz", "metrics", "v2":
+				return errors.New("reserved repository path")
+			}
+		}
+	}
+	for _, other := range previous {
+		if r.Host != "" && other.Host != "" && other.Host != r.Host {
+			continue
+		}
+		a, b := r.mount(), other.mount()
+		// Named routes and Docker occupy reserved namespaces, even on a root mount.
+		if a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a)) {
+			return fmt.Errorf("route overlaps repository %s", other.Name)
+		}
+		if r.Host != "" && r.Host == other.Host && (r.Type == "docker" && b == "/" || other.Type == "docker" && a == "/") {
+			return fmt.Errorf("root host conflicts with repository %s", other.Name)
+		}
+	}
+	return nil
+}
+
+// Existing host-based package registries also serve at the domain root.
+func (r Repository) mount() string {
+	if r.Path == "" && r.Host != "" && (r.Type == "npm" || r.Type == "composer") {
+		return "/"
+	}
+	return r.Path
 }

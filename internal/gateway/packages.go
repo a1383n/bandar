@@ -19,35 +19,9 @@ type packageRenderer interface {
 	SearchURL(string) (*url.URL, error)
 }
 
-func (h *Handler) packageRoute(r *http.Request) (string, string, string, bool) {
-	host := r.Host
-	if v, _, err := net.SplitHostPort(host); err == nil {
-		host = v
-	}
+func packageRoute(r *http.Request, repo cache.Repository, renderer packageRenderer, host, name, prefix, path string) (string, string, string, bool) {
 	host = strings.Trim(host, "[]")
-	path := strings.TrimPrefix(r.URL.Path, "/")
-	name, prefix := "", "/"
-	if rest, ok := strings.CutPrefix(path, "repositories/"); ok {
-		var found bool
-		name, path, found = strings.Cut(rest, "/")
-		if !found {
-			return "", "", "", false
-		}
-		prefix += "repositories/" + name + "/"
-	} else {
-		for n, repo := range h.Repositories {
-			if repo.Host != "" && strings.EqualFold(host, repo.Host) {
-				name = n
-				break
-			}
-		}
-	}
-	repo := h.Repositories[name]
-	renderer, ok := repo.Protocol.(packageRenderer)
-	if !ok {
-		return "", "", "", false
-	}
-	invalid := func() (string, string, string, bool) { return "", "", "", true }
+	invalid := func() (string, string, string, bool) { return "", "", "", false }
 	if len(path) > 4096 || r.URL.ForceQuery || !strings.HasPrefix(r.URL.Path, "/") {
 		return invalid()
 	}

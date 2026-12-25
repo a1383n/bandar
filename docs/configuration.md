@@ -53,7 +53,8 @@ Other adapters require HTTPS unless `allow_private` is enabled.
 | `upstream` | Required | Origin base URL. Docker/OCI requires the registry root |
 | `metadata_ttl` | `1m` | Freshness cap up to 24h. Zero selects the default |
 | `allow_private` | `false` | Permit private upstream addresses only for explicitly trusted origins |
-| `host` | `""` | Unique hostname without a port for Docker, npm or Composer. Required on every Docker entry if there are several |
+| `host` | `""` | Optional DNS hostname without a port. Use distinct hosts for multiple Docker registries |
+| `path` | `""` | Optional public prefix for APT, Alpine, npm and Composer. See [routing](#repository-routing) |
 | `public_url` | `""` | Client-facing npm or Composer archive base URL. Include the repository path. When omitted, Bandar derives links from a trusted request host |
 | `keyring` | `""` | APT only. Path to a binary OpenPGP keyring up to 2 MiB for server verification with `gpgv`. Mount it read-only inside the container |
 | `require_valid_until` | `false` | APT only. Require signed metadata to include `Valid-Until`. Expired metadata is rejected either way |
@@ -139,34 +140,63 @@ repositories:
     upstream: https://repo.packagist.org
 ```
 
-## Serve Docker Engine packages under /docker/
+## Repository routing
 
-For Docker Engine packages on Ubuntu, add this entry to `repositories`.
-Use a unique name. Docker image pulls use a separate `type: docker` entry.
+**Version:** Custom paths and APT or Alpine host matching require a build
+from this revision. The quick start pins Beta 3, which rejects these fields.
+From a checkout, save the following as `bandar.yaml` and use the repository’s
+Compose file with `docker compose up -d --build --wait`.
+
+Forward the original Host and path from Traefik or Nginx. One hostname rule
+for `mirror.example.org` serves both archives without prefix rewriting.
 
 ```yaml
-- name: docker
-  type: apt
-  upstream: https://download.docker.com/linux/ubuntu
-  metadata_ttl: 5m
+repositories:
+  - name: alpine
+    type: alpine
+    host: mirror.example.org
+    path: /alpine
+    upstream: https://dl-cdn.alpinelinux.org/alpine
+  - name: docker-ubuntu
+    type: apt
+    host: mirror.example.org
+    path: /docker
+    upstream: https://download.docker.com/linux/ubuntu
 ```
 
-Bandar serves this archive at `/repositories/docker/`. To offer
-`https://mirror.example.org/docker/`, put this [Nginx mapping](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)
-in the HTTPS server block for your hostname. This assumes Nginx runs on
-the Compose host. Keep both trailing slashes so the request suffix is preserved.
+For example, clients can fetch Alpine indexes under
+`https://mirror.example.org/alpine/edge/main/` and Ubuntu packages for
+Docker Engine under `https://mirror.example.org/docker/`. Follow
+[Docker’s Ubuntu APT setup](https://docs.docker.com/engine/install/ubuntu/)
+to obtain the signing key directly from Docker. Change only the repository
+URI and keep the client’s signature checks enabled.
 
-```nginx
-location /docker/ {
-    proxy_pass http://127.0.0.1:8088/repositories/docker/;
-}
-```
+| APT or Alpine settings | Route for repository `linux` |
+| --- | --- |
+| Neither | Any host at `/repositories/linux/` |
+| `host: mirror.example.org` | Only `mirror.example.org/repositories/linux/` |
+| `path: /linux` | Any host at `/linux/` |
+| Both | Only `mirror.example.org/linux/` |
+| `host: linux.example.org` and `path: /` | Repository paths directly under `linux.example.org/` |
 
-Follow [Docker’s Ubuntu APT setup](https://docs.docker.com/engine/install/ubuntu/)
-to install the signing key directly from Docker. In the client’s
-`docker.sources`, change only the `URIs` field to your mirror URL.
-Keep the suite, architecture, component and `Signed-By` settings intact.
-Run `sudo apt update` and check for the mirror hostname.
+- Hosts match case-insensitively and ignore the request port. The Host
+  header selects a route. Use network controls for access restrictions.
+- Paths are case-sensitive and match complete segments. A trailing slash
+  in configuration is optional. Use letters, digits, dots, underscores,
+  hyphens and tildes in segments. Empty segments, `.` and `..` are invalid.
+- An explicit path replaces the default route. Prefixes such as `/linux`
+  and `/linux/debian` overlap and are rejected on the same host or when
+  either accepts all hosts. Distinct hosts may reuse a path.
+- The service page and the `admin`, `healthz`, `readyz`, `metrics`,
+  `repositories` and `v2` namespaces stay reserved even with `path: /`.
+  Docker/OCI always uses `/v2/`. Omit its `path` field. A Docker host
+  cannot also be explicitly assigned to a root mount.
+- For npm and Composer, omitting `path` preserves named access and the
+  optional host-root alias. An explicit path replaces both. Set
+  [public_url](registries.md#configure-public-urls) to the external
+  HTTPS base including the prefix when a proxy terminates TLS.
+- Changing a mount preserves cached artifacts. Update client URLs and
+  lockfiles as needed. Prefetch targets stay relative to the repository.
 
 ## Validate and apply
 

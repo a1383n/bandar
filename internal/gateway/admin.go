@@ -30,8 +30,7 @@ func ValidTarget(protocol core.Protocol, path string) bool {
 	if strings.ContainsAny(path, "?#%") {
 		return false
 	}
-	_, _, ok := parseRoute(&http.Request{URL: &url.URL{Path: "/repositories/x/" + path}})
-	if !ok {
+	if !validPath(&http.Request{URL: &url.URL{Path: "/repositories/x/" + path}}, path) {
 		return false
 	}
 	mode := protocol.Policy(core.CacheKey{Path: path}).Mode

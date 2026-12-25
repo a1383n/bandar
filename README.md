@@ -230,7 +230,9 @@ are cached. Search bypasses storage. Publish, login and audit are unsupported.
 ## Configuration
 
 See the [full configuration reference](docs/configuration.md) for all YAML
-settings, environment variables, defaults and [custom APT paths](docs/configuration.md#serve-docker-engine-packages-under-docker).
+settings, environment variables, defaults and [host and path routing](docs/configuration.md#repository-routing).
+Build from this checkout to use custom paths or APT and Alpine hostnames.
+The Beta 3 image in the quick start predates these settings.
 
 The quick start embeds the configuration in `compose.yaml`. The repository’s
 [Compose file](compose.yaml) mounts `./bandar.yaml` read-only. A missing file stops startup.

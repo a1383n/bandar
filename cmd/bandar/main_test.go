@@ -20,6 +20,12 @@ func TestAlpineIdentity(t *testing.T) {
 	if repos["one"].Protocol.Name() != "alpine" || repos["one"].Identity == repos["two"].Identity {
 		t.Fatal("repository isolation")
 	}
+	cfg.Repositories[0].Path = "/linux/"
+	cfg.Repositories[0].Host = "mirror.example"
+	moved, err := configureRepositories(cfg)
+	if err != nil || moved["one"].Path != "/linux/" || moved["one"].Host != "mirror.example" || moved["one"].Identity != repos["one"].Identity {
+		t.Fatal("public route must preserve repository identity", err)
+	}
 	cfg.Repositories[0].Type = "apt"
 	other, err := configureRepositories(cfg)
 	if err != nil || repos["one"].Identity == other["one"].Identity {
