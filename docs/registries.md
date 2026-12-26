@@ -105,6 +105,17 @@ review process. A successful install is not an audit result.
 
 ## Existing projects and rollback
 
+npm clients can request standard tarball paths such as
+`pkg/-/pkg-1.0.0.tgz` and `@scope/pkg/-/pkg-1.0.0.tgz` through Bandar.
+If the client already routes these requests to Bandar, keep the lockfile
+unchanged and run the frozen install. Absolute URLs pinned to another host
+can bypass Bandar. Check the client registry settings and access logs.
+
+Bandar resolves the path against the configured origin's package metadata
+and shares the generated link's cache entry and integrity checks. An unlisted
+path returns 404. Offline installs through standard paths require both usable
+package metadata and cached archives. Generated links remain supported.
+
 1. Save the original client configuration and lockfile on a branch.
 2. Apply the registry configuration. Inspect resolved tarball and dist URLs.
    Refresh existing URLs once where needed, using the project's pinned

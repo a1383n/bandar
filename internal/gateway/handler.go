@@ -182,7 +182,18 @@ func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 		}
 		return
 	}
-	entry, result, err := h.Engine.Resolve(r.Context(), repo, path)
+	var entry core.CacheEntry
+	var err error
+	result := "none"
+	if policy.Mode == core.CacheReject && base != "" {
+		path, err = h.archiveAlias(r.Context(), repo, path)
+		if err == nil {
+			policy = repo.Protocol.Policy(core.CacheKey{Repository: repo.Identity, Path: path})
+		}
+	}
+	if err == nil {
+		entry, result, err = h.Engine.Resolve(r.Context(), repo, path)
+	}
 	var file io.ReadCloser
 	for attempt := 0; ; attempt++ {
 		*cacheResult = result

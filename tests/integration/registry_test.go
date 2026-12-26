@@ -372,3 +372,63 @@ func TestOfflineRegistryRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestStandardNPMTarball(t *testing.T) {
+	for _, pkg := range []string{"micromark-util-classify-character", "@scope/pkg"} {
+		t.Run(pkg, func(t *testing.T) {
+			name := pkg[strings.LastIndex(pkg, "/")+1:]
+			path := pkg + "/-/" + name + "-1.1.0.tgz"
+			sum := sha512.Sum512([]byte("archive"))
+			var downloads atomic.Int32
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/" + pkg:
+					fmt.Fprintf(w, `{"name":%q,"versions":{"1.1.0":{"dist":{"integrity":"sha512-%s","tarball":"http://%s/%s"}}}}`, pkg, base64.StdEncoding.EncodeToString(sum[:]), r.Host, path)
+				case "/" + path:
+					if downloads.Add(1) == 1 {
+						io.WriteString(w, "corrupt")
+						return
+					}
+					io.WriteString(w, "archive")
+				default:
+					t.Errorf("unexpected upstream path %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer origin.Close()
+			h, stop := proxy(t, t.TempDir(), origin.URL, time.Minute)
+			defer stop()
+			repo := h.Repositories["test"]
+			repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute}
+			repo.Host = "mirror.example"
+			h.Repositories["test"] = repo
+			get := func(url string, code int) string {
+				t.Helper()
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+				if w.Code != code {
+					t.Fatalf("%s: got %d, want %d", url, w.Code, code)
+				}
+				return w.Body.String()
+			}
+			base := "https://mirror.example/"
+			get(base+path, 502)
+			if get(base+path, 200) != "archive" {
+				t.Fatal("incorrect bytes")
+			}
+			get(base+strings.Replace(path, "1.1.0", "9.9.9", 1), 404)
+			raw := get(base+pkg, 200)
+			_, tail, _ := strings.Cut(raw, `"tarball":"`)
+			canonical, _, _ := strings.Cut(tail, `"`)
+			if get(canonical, 200) != "archive" || downloads.Load() != 2 {
+				t.Fatal("cache not shared")
+			}
+			repo.OfflineOnly = true
+			h.Repositories["test"] = repo
+			encoded := strings.Replace(path, "@scope/", "@scope%2f", 1)
+			if get("http://localhost/repositories/test/"+encoded, 200) != "archive" {
+				t.Fatal("offline archive unavailable")
+			}
+		})
+	}
+}

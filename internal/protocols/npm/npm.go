@@ -84,3 +84,18 @@ func (Format) Rewrite(obj registry.Object, path, base string, link registry.Link
 	}
 	return nil
 }
+
+// ArchiveMetadata identifies the package to consult, never a download target.
+func (f Format) ArchiveMetadata(path string) (string, bool) {
+	pkg, file, ok := strings.Cut(path, "/-/")
+	if !ok || !f.Metadata(pkg) || strings.ContainsAny(file, "/\\%?#") || strings.Contains(file, "..") {
+		return "", false
+	}
+	name := pkg[strings.LastIndexByte(pkg, '/')+1:]
+	version, ok := strings.CutPrefix(file, name+"-")
+	if !ok {
+		return "", false
+	}
+	version, ok = strings.CutSuffix(version, ".tgz")
+	return pkg, ok && version != ""
+}

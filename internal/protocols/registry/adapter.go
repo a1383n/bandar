@@ -238,3 +238,49 @@ func (a Adapter) SearchURL(path string) (*url.URL, error) {
 	u.RawQuery = values.Encode()
 	return u, nil
 }
+
+func (a Adapter) ArchiveMetadata(path string) (string, bool) {
+	format, ok := a.Format.(interface{ ArchiveMetadata(string) (string, bool) })
+	if !ok {
+		return "", false
+	}
+	return format.ArchiveMetadata(path)
+}
+
+// ArchiveAlias converts a lockfile path into the same identifier as Render.
+// The upstream metadata must explicitly name this archive on the configured origin.
+func (a Adapter) ArchiveAlias(path string, data []byte) (string, error) {
+	meta, ok := a.ArchiveMetadata(path)
+	if !ok {
+		return "", core.ErrNotFound
+	}
+	obj, err := a.decode(data)
+	if err != nil {
+		return "", err
+	}
+	want := a.upstream(path)
+	base := a.upstream("")
+	var match string
+	var conflict bool
+	err = a.Rewrite(obj, meta, "/", func(raw string, d core.Digest) string {
+		u, err := base.Parse(raw)
+		if err == nil && u.Scheme == want.Scheme && u.Host == want.Host && u.Path == want.Path && !u.ForceQuery && a.allowed(u) {
+			id := a.link(meta, raw, d)
+			if match != "" && match != id {
+				conflict = true
+			}
+			match = id
+		}
+		return raw
+	})
+	if err != nil {
+		return "", err
+	}
+	if conflict {
+		return "", fmt.Errorf("%w: ambiguous archive path", Invalid)
+	}
+	if match == "" {
+		return "", core.ErrNotFound
+	}
+	return match, nil
+}

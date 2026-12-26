@@ -21,6 +21,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 package = {"name": "bandar-fixture", "version": "1.0.0"}
+tarball = "/bandar-fixture/-/bandar-fixture-1.0.0.tgz"
 php = {"name": "bandar/fixture", "version": "1.0.0", "type": "library"}
 tar = io.BytesIO()
 with tarfile.open(fileobj=tar, mode="w:gz") as archive:
@@ -42,7 +43,7 @@ class Origin(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.partition("?")[0]
         hits[path] += 1
-        dist = {"tarball": origin + "/fixture.tgz", "shasum": hashlib.sha1(tar.getvalue()).hexdigest(),
+        dist = {"tarball": origin + tarball, "shasum": hashlib.sha1(tar.getvalue()).hexdigest(),
                 "integrity": "sha512-" + base64.b64encode(hashlib.sha512(tar.getvalue()).digest()).decode()}
         version = dict(package, dist=dist)
         php_version = dict(php, dist={"url": origin + "/fixture.zip", "type": "zip"})
@@ -51,7 +52,7 @@ class Origin(BaseHTTPRequestHandler):
                                 "dist-tags": {"latest": "1.0.0"}},
             "/packages.json": {"packages": {}, "metadata-url": "/p2/%package%.json"},
             "/p2/bandar/fixture.json": {"packages": {"bandar/fixture": [php_version]}},
-            "/fixture.tgz": tar.getvalue(), "/fixture.zip": zipdata.getvalue(),
+            tarball: tar.getvalue(), "/fixture.zip": zipdata.getvalue(),
             "/-/v1/search": {"objects": [{"package": dict(package, description="test", links={}, maintainers=[])}], "total": 1},
             "/search.json": {"results": [{"name": "bandar/fixture", "description": "test"}], "total": 1},
         }
@@ -107,6 +108,23 @@ def check(tool, root, base):
         subprocess.run([exe, *args], cwd=work, env=env, timeout=60, check=True)
 
     run("--version")
+    if tool == "npm":
+        # Start with a pre-existing standard registry URL, before any metadata GET.
+        lock = work / "package-lock.json"
+        frozen = json.dumps({"name": "test-client", "lockfileVersion": 3, "packages": {
+            "": json.loads((work / "package.json").read_text()),
+            "node_modules/bandar-fixture": {
+                "version": "1.0.0", "resolved": registry.rstrip("/") + tarball,
+                "integrity": "sha512-" + base64.b64encode(hashlib.sha512(tar.getvalue()).digest()).decode()
+            }
+        }}).encode()
+        lock.write_bytes(frozen)
+        env["npm_config_cache"] = str(work / "frozen-cache")
+        run("ci", "--ignore-scripts")
+        assert lock.read_bytes() == frozen
+        assert json.loads((work / "node_modules/bandar-fixture/package.json").read_text()) == package
+        shutil.rmtree(work / "node_modules")
+        lock.unlink()  # Keep the original clean-install and generated-link checks below.
     for step in (0, 1):
         cache = str(work / f"cache{step}")
         env.update(npm_config_cache=cache, YARN_CACHE_FOLDER=cache, BUN_INSTALL_CACHE_DIR=cache,
@@ -127,7 +145,7 @@ def check(tool, root, base):
             target = work / "node_modules"
             assert (target / "bandar-fixture/package.json").exists()
         shutil.rmtree(target)
-        assert hits["/fixture.zip" if tool == "composer" else "/fixture.tgz"] == 1, hits
+        assert hits["/fixture.zip" if tool == "composer" else tarball] == 1, hits
     if tool == "composer":
         run("show", "--all", "bandar/fixture", "--no-plugins")
         run("search", "fixture", "--no-plugins")

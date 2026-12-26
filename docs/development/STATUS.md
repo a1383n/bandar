@@ -1,5 +1,9 @@
 # Project status
 
+[Standard npm tarball paths](../registries.md#existing-projects-and-rollback) now
+resolve through package metadata. A local npm ci run verified byte-identical
+lockfile contents and one archive fetch across standard and generated links.
+
 npm metadata now has a [configurable 64 MiB default](../registries.md#operation-and-limits)
 across fetch, archive resolution and rendering. Oversize warnings report
 the limit and either Content-Length or a lower bound for streamed bodies.

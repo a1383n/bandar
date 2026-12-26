@@ -129,3 +129,51 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request, repo cache.Repo
 		http.Error(w, "search unavailable", 502)
 	}
 }
+
+// Resolve aliases before the archive lookup so both routes share one fill,
+// integrity policy, download history and repair path.
+func (h *Handler) archiveAlias(ctx context.Context, repo cache.Repository, path string) (string, error) {
+	a, ok := repo.Protocol.(interface {
+		MetadataLimit() int64
+		ArchiveMetadata(string) (string, bool)
+		ArchiveAlias(string, []byte) (string, error)
+	})
+	if !ok {
+		return "", core.ErrNotFound
+	}
+	meta, ok := a.ArchiveMetadata(path)
+	if !ok {
+		return "", core.ErrNotFound
+	}
+	entry, result, err := h.Engine.Resolve(ctx, repo, meta)
+	if err != nil {
+		return "", err
+	}
+	if entry.Status == http.StatusNotFound {
+		return "", core.ErrNotFound
+	}
+	if !h.acquireRender(ctx) {
+		return "", cache.ErrBusy
+	}
+	defer func() { <-h.renderSlots }()
+	f, err := h.Engine.Open(ctx, entry)
+	if result != "stale" && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrIntegrity)) {
+		entry, _, err = h.Engine.Repair(ctx, repo, meta)
+		if err != nil {
+			return "", err
+		}
+		if entry.Status == http.StatusNotFound {
+			return "", core.ErrNotFound
+		}
+		f, err = h.Engine.Open(ctx, entry)
+	}
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, a.MetadataLimit()+1))
+	if err != nil {
+		return "", err
+	}
+	return a.ArchiveAlias(path, data)
+}
