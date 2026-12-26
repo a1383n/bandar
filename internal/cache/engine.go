@@ -284,10 +284,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	}
 	response, err := e.do(repo, req)
 	if err != nil {
-		if transientNetwork(err) {
-			return old, errUnavailable
-		}
-		return old, errors.New("upstream request failed")
+		return old, requestFailure(err, true)
 	}
 	defer response.Body.Close()
 	if err := upstreamStatus(response); err != nil {
@@ -468,10 +465,8 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 	req.Header.Set("Accept-Encoding", "identity")
 	response, err := e.do(repo, req)
 	if err != nil {
-		if _, ok := repo.Protocol.(packageRegistry); ok && transientNetwork(err) {
-			return nil, errUnavailable
-		}
-		return nil, errors.New("cannot fetch detached signature pair")
+		_, registry := repo.Protocol.(packageRegistry)
+		return nil, fmt.Errorf("fetch related metadata: %w", requestFailure(err, registry))
 	}
 	defer response.Body.Close()
 	if err := upstreamStatus(response); err != nil {
@@ -481,16 +476,22 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 		return nil, core.ErrNotFound
 	}
 	encoding := response.Header.Get("Content-Encoding")
-	if response.StatusCode != http.StatusOK || (encoding != "" && encoding != "identity") {
-		return nil, errors.New("invalid detached signature pair response")
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("related metadata returned HTTP %d", response.StatusCode)
+	}
+	if encoding != "" && encoding != "identity" {
+		return nil, errors.New("unsupported related metadata encoding")
 	}
 	if _, err = freshness(response.Header, 0); err != nil {
 		return nil, err
 	}
 	limit := metadataLimit(repo)
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil || int64(len(body)) > limit {
-		return nil, errors.New("invalid detached signature pair size")
+	if err != nil {
+		return nil, fmt.Errorf("read related metadata: %s", transportReason(err))
+	}
+	if int64(len(body)) > limit {
+		return nil, errors.New("related metadata exceeds size limit")
 	}
 	return body, nil
 }
@@ -591,7 +592,7 @@ func (e *Engine) Bypass(ctx context.Context, repo Repository, method, path strin
 	req.Header.Set("Accept-Encoding", "identity")
 	response, err := e.do(repo, req)
 	if err != nil {
-		return errors.New("upstream request failed")
+		return requestFailure(err, false)
 	}
 	defer response.Body.Close()
 	if err := upstreamStatus(response); err != nil {

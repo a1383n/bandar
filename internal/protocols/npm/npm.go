@@ -3,6 +3,7 @@ package npm
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -35,10 +36,10 @@ func digest(s string) (core.Digest, error) {
 		}
 		b, err := base64.StdEncoding.DecodeString(v)
 		if err != nil || alg == "sha512" && len(b) != 64 || alg == "sha256" && len(b) != 32 || alg == "sha1" && len(b) != 20 {
-			return best, registry.Invalid
+			return best, fmt.Errorf("%w: malformed dist.integrity digest", registry.Invalid)
 		}
 		if prev, ok := seen[alg]; ok && prev != v {
-			return best, registry.Invalid
+			return best, fmt.Errorf("%w: conflicting dist.integrity digests", registry.Invalid)
 		}
 		seen[alg] = v
 		// Preserve legacy fields for npm, without granting digest-based fallback.
@@ -51,15 +52,18 @@ func digest(s string) (core.Digest, error) {
 		}
 	}
 	if best.Algorithm == "" && !legacy {
-		return best, registry.Invalid
+		return best, fmt.Errorf("%w: no supported dist.integrity digest", registry.Invalid)
 	}
 	return best, nil
 }
 
 func (Format) Rewrite(obj registry.Object, path, base string, link registry.Link) error {
 	versions, ok := obj["versions"].(registry.Object)
-	if !ok || obj["name"] != path {
-		return registry.Invalid
+	if !ok {
+		return fmt.Errorf("%w: missing or invalid versions object", registry.Invalid)
+	}
+	if obj["name"] != path {
+		return fmt.Errorf("%w: package name mismatch", registry.Invalid)
 	}
 	for _, item := range versions {
 		v, _ := item.(registry.Object)
@@ -70,7 +74,7 @@ func (Format) Rewrite(obj registry.Object, path, base string, link registry.Link
 		}
 		integrity, _ := dist["integrity"].(string)
 		if _, present := dist["integrity"]; present && integrity == "" {
-			return registry.Invalid
+			return fmt.Errorf("%w: empty or non-string dist.integrity", registry.Invalid)
 		}
 		d, err := digest(integrity)
 		if err != nil {

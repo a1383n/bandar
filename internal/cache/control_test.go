@@ -1,7 +1,13 @@
 package cache
 
 import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,5 +46,31 @@ func TestFreshnessRejectsUnsafeReuse(t *testing.T) {
 		if ttl, err := freshness(h, time.Hour); err != nil || ttl != 0 {
 			t.Fatal(h, ttl, err)
 		}
+	}
+}
+
+func TestFetchDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		cause     error
+		reason    string
+		transient bool
+	}{
+		{context.DeadlineExceeded, "timeout", true},
+		{&net.DNSError{Name: "secret", IsNotFound: true}, "DNS name not found", false},
+		{x509.HostnameError{Host: "secret"}, "TLS certificate hostname mismatch", false},
+		{errors.New("secret"), "transport error", false},
+	} {
+		wrapped := &url.Error{Op: "Get", URL: "https://secret/", Err: tc.cause}
+		err := requestFailure(wrapped, true)
+		if errors.Is(err, errUnavailable) != tc.transient || !strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("unexpected diagnostic: %v", err)
+		}
+		if errors.Is(requestFailure(wrapped, false), errUnavailable) {
+			t.Error("unexpected fallback")
+		}
+	}
+	err := upstreamStatus(&http.Response{StatusCode: 503})
+	if !errors.Is(err, errUnavailable) || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatal(err)
 	}
 }

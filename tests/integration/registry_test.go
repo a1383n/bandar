@@ -1,11 +1,13 @@
 package integration
 
 import (
+	"bytes"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -228,6 +230,52 @@ func TestComposerBurst(t *testing.T) {
 		group.Wait()
 		if calls.Load() != 12 || peak.Load() > 2 {
 			t.Fatalf("calls=%d peak=%d", calls.Load(), peak.Load())
+		}
+	}
+}
+
+func TestNPMFetchFailureLog(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/private-package":
+			io.WriteString(w, `{"name":"private-package","versions":{"1":{"dist":{"tarball":"secret-url","integrity":"sha512-secret"}}}}`)
+		case "/redirect":
+			http.Redirect(w, r, "https://other.invalid/private?token=secret", 302)
+		default:
+			http.Error(w, "secret", 500)
+		}
+	}))
+	defer origin.Close()
+	h, cleanup := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer cleanup()
+	repo := h.Repositories["test"]
+	repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute}
+	h.Repositories["npm"] = repo
+	for path, reason := range map[string]string{
+		"private-package": "malformed dist.integrity digest",
+		"redirect":        "upstream redirect violates origin policy",
+		"offline":         "upstream temporarily unavailable: HTTP 500",
+	} {
+		logs.Reset()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "http://127.0.0.1/repositories/npm/"+path, nil)
+		r.Header.Set("Authorization", "Bearer secret")
+		h.ServeHTTP(w, r)
+		if w.Code != 502 || w.Body.String() != "repository resource unavailable\n" {
+			t.Fatalf("response: %d %s", w.Code, w.Body.String())
+		}
+		var record struct{ Msg, Repository, Error string }
+		if json.Unmarshal(logs.Bytes(), &record) != nil || record.Msg != "repository fetch failed" || record.Repository != "npm" || !strings.Contains(record.Error, reason) {
+			t.Fatalf("expected %q in sanitized log, got %s", reason, &logs)
+		}
+		for _, private := range []string{"secret", "private-package", origin.URL} {
+			if strings.Contains(logs.String(), private) {
+				t.Fatalf("fetch log exposed %q", private)
+			}
 		}
 	}
 }

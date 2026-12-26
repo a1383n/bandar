@@ -177,7 +177,7 @@ func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 		case errors.Is(err, cache.ErrBusy):
 			busy(w)
 		case err != nil:
-			http.Error(w, "repository resource unavailable", http.StatusBadGateway)
+			fetchFailed(w, r, name, err)
 		}
 		return
 	}
@@ -199,8 +199,7 @@ func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 			busy(w)
 			return
 		case err != nil:
-			slog.Warn("repository fetch failed", "repository", name)
-			http.Error(w, "repository resource unavailable", http.StatusBadGateway)
+			fetchFailed(w, r, name, err)
 			return
 		}
 		if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {
@@ -379,4 +378,9 @@ func (w countWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return n, err
+}
+
+func fetchFailed(w http.ResponseWriter, r *http.Request, name string, err error) {
+	slog.WarnContext(r.Context(), "repository fetch failed", "repository", name, "error", err)
+	http.Error(w, "repository resource unavailable", http.StatusBadGateway)
 }

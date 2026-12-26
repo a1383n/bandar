@@ -2,7 +2,10 @@ package cache
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -111,7 +114,7 @@ func upstreamStatus(res *http.Response) error {
 		}
 		return &RateLimit{RetryAfter: value}
 	case 500, 502, 503, 504:
-		return errUnavailable
+		return fmt.Errorf("%w: HTTP %d", errUnavailable, res.StatusCode)
 	}
 	return nil
 }
@@ -138,4 +141,57 @@ func canFallback(repo Repository, policy core.CachePolicy, old core.CacheEntry, 
 	return errors.Is(err, errUnavailable) && repo.StaleIfError > 0 && policy.Mode == core.CacheImmutable &&
 		old.AllowStale && old.Status == 200 && old.ExpectedDigest == policy.ExpectedDigest && old.ExpectedDigest.Algorithm != "" &&
 		now.Before(old.ExpireAt.Add(repo.StaleIfError)) && (old.SignedUntil.IsZero() || now.Before(old.SignedUntil))
+}
+
+// Never print the raw transport error. It may include a URL, credentials,
+// redirect target or untrusted response text.
+func requestFailure(err error, allowFallback bool) error {
+	reason := transportReason(err)
+	if allowFallback && transientNetwork(err) {
+		return fmt.Errorf("%w: %s", errUnavailable, reason)
+	}
+	return fmt.Errorf("upstream request failed: %s", reason)
+}
+
+func transportReason(err error) string {
+	var safe interface{ SafeReason() string }
+	var dns *net.DNSError
+	var code syscall.Errno
+	var network net.Error
+	var invalid x509.CertificateInvalidError
+	var unknown x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	switch {
+	case errors.As(err, &safe):
+		return safe.SafeReason()
+	case errors.Is(err, context.Canceled):
+		return "request canceled"
+	case errors.As(err, &dns):
+		if dns.IsNotFound {
+			return "DNS name not found"
+		}
+		if dns.IsTimeout {
+			return "DNS lookup timed out"
+		}
+		return "DNS lookup failed"
+	case errors.As(err, &code):
+		return code.Error()
+	case errors.As(err, &network) && network.Timeout():
+		return "timeout"
+	case errors.As(err, &unknown):
+		return "TLS certificate signed by unknown authority"
+	case errors.As(err, &hostname):
+		return "TLS certificate hostname mismatch"
+	case errors.As(err, &invalid):
+		if invalid.Reason == x509.Expired {
+			return "TLS certificate expired or not yet valid"
+		}
+		return "invalid TLS certificate"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "upstream closed connection prematurely"
+	}
+	for errors.Unwrap(err) != nil {
+		err = errors.Unwrap(err)
+	}
+	return fmt.Sprintf("transport error (%T)", err)
 }

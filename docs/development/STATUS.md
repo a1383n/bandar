@@ -1,5 +1,9 @@
 # Project status
 
+Repository fetch warnings include an `error` field with upstream HTTP status,
+transport diagnostics or validation details. Transport errors omit raw URLs
+and response text. Clients still receive a generic 502 on these failures.
+
 ## Download queues on dev
 
 [Admission settings](../configuration.md) default to 32 downloads globally

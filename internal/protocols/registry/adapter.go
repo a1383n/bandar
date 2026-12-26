@@ -85,13 +85,16 @@ func (a Adapter) Render(path string, b []byte, base string) ([]byte, error) {
 
 func (a Adapter) decode(b []byte) (Object, error) {
 	var obj Object
-	if len(b) > 16<<20 || !json.Valid(b) {
-		return nil, Invalid
+	if len(b) > 16<<20 {
+		return nil, fmt.Errorf("%w: metadata exceeds size limit", Invalid)
+	}
+	if !json.Valid(b) {
+		return nil, fmt.Errorf("%w: malformed JSON", Invalid)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	if dec.Decode(&obj) != nil || obj == nil {
-		return nil, Invalid
+		return nil, fmt.Errorf("%w: expected JSON object", Invalid)
 	}
 	return obj, nil
 }
@@ -178,8 +181,11 @@ func (a Adapter) Target(path string, peer func(string) ([]byte, error)) (*url.UR
 		}
 		return raw
 	})
-	if err != nil || target == nil {
-		return nil, Invalid
+	if err != nil {
+		return nil, err
+	}
+	if target == nil {
+		return nil, fmt.Errorf("%w: no permitted archive matches the requested link", Invalid)
 	}
 	return target, nil
 }

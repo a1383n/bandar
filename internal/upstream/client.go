@@ -8,8 +8,15 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
+
+// Only fixed diagnostics and OS error codes are safe to log.
+type failure string
+
+func (f failure) Error() string      { return string(f) }
+func (f failure) SafeReason() string { return string(f) }
 
 func Client(allowPrivate bool, maxConnections int) *http.Client {
 	return ClientWithProxy(allowPrivate, maxConnections, nil, nil)
@@ -26,13 +33,23 @@ func ClientWithProxy(allowPrivate bool, maxConnections int, proxy *url.URL, excl
 		if err != nil {
 			return nil, err
 		}
+		var last error
 		for _, ip := range ips {
 			conn, e := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 			if e == nil {
 				return conn, nil
 			}
+			last = e
 		}
-		return nil, errors.New("no reachable permitted upstream address")
+		// Keep exhausted direct dials ineligible for stale fallback.
+		var code syscall.Errno
+		if errors.As(last, &code) {
+			return nil, failure("upstream dial failed: " + code.Error())
+		}
+		if errors.Is(last, context.DeadlineExceeded) {
+			return nil, failure("upstream dial timed out")
+		}
+		return nil, failure("no reachable permitted upstream address")
 	}
 	direct := &http.Transport{
 		DialContext: dial, ForceAttemptHTTP2: true, MaxIdleConns: maxConnections,
@@ -51,7 +68,7 @@ func ClientWithProxy(allowPrivate bool, maxConnections int, proxy *url.URL, excl
 	return &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		first := via[0].URL
 		if len(via) >= 5 || req.URL.Scheme != first.Scheme || req.URL.Host != first.Host || req.URL.User != nil {
-			return errors.New("upstream redirect violates origin policy")
+			return failure("upstream redirect violates origin policy")
 		}
 		return nil
 	}}
@@ -98,7 +115,7 @@ func permittedIPs(ctx context.Context, host string, allowPrivate bool) ([]netip.
 		}
 	}
 	if len(permitted) == 0 {
-		return nil, errors.New("no permitted upstream address")
+		return nil, failure("no permitted upstream address")
 	}
 	return permitted, nil
 }
