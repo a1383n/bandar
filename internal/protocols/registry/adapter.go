@@ -27,6 +27,7 @@ type Format interface {
 	Search() string
 }
 type Adapter struct {
+	MaxMetadataBytes int64
 	Format
 	Origin *url.URL
 	TTL    time.Duration
@@ -35,6 +36,17 @@ type Adapter struct {
 var Invalid = errors.New("invalid registry representation")
 
 const prefix = "-/bandar/"
+
+// MetadataLimit bounds the original JSON separately from generated links.
+func (a Adapter) MetadataLimit() int64 {
+	if a.Name() == "npm" {
+		if a.MaxMetadataBytes > 0 {
+			return a.MaxMetadataBytes
+		}
+		return 64 << 20
+	}
+	return 16 << 20
+}
 
 func (a Adapter) Policy(k core.CacheKey) core.CachePolicy {
 	if a.Metadata(k.Path) {
@@ -45,9 +57,9 @@ func (a Adapter) Policy(k core.CacheKey) core.CachePolicy {
 	}
 	if _, d, ok := a.parse(k.Path); ok {
 		if d.Algorithm != "" {
-			return core.CachePolicy{Mode: core.CacheImmutable, TTL: 365 * 24 * time.Hour, ExpectedDigest: d}
+			return core.CachePolicy{Artifact: true, Mode: core.CacheImmutable, TTL: 365 * 24 * time.Hour, ExpectedDigest: d}
 		}
-		return core.CachePolicy{Mode: core.CacheRevalidate, TTL: a.TTL}
+		return core.CachePolicy{Artifact: true, Mode: core.CacheRevalidate, TTL: a.TTL}
 	}
 	return core.CachePolicy{Mode: core.CacheReject}
 }
@@ -85,7 +97,7 @@ func (a Adapter) Render(path string, b []byte, base string) ([]byte, error) {
 
 func (a Adapter) decode(b []byte) (Object, error) {
 	var obj Object
-	if len(b) > 16<<20 {
+	if int64(len(b)) > a.MetadataLimit() {
 		return nil, fmt.Errorf("%w: metadata exceeds size limit", Invalid)
 	}
 	if !json.Valid(b) {

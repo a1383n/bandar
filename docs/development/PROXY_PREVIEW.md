@@ -50,12 +50,9 @@ one minute), sharing download limits with clients. Use paths such as
 `dists/stable/InRelease` for APT. Fetching an index does not recursively
 fetch packages, image manifests or layers. Busy jobs wait for the next cycle.
 
-The default stale window is zero. Up to 24 hours of fallback can be enabled
-for previously verified APT by-hash and Docker digest paths on selected
-network errors or HTTP 500, 502, 503 and 504. Revalidation directives and
-signed expiry still apply. Fallback is marked with `Cache-Status` and
-`Cache-Control: no-store`. Tags, pool files, mutable indexes and signed
-Release files are excluded. Upstream 429 responses propagate with a valid
+See [offline use](../configuration.md#offline-use) for global fallback,
+the older digest-only allowance and download-aware retention.
+Upstream 429 responses propagate with a valid
 Retry-After value after bounded retries. There is no global rate limiter.
 
 ## Management

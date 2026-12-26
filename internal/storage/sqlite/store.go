@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/a1383n/bandar/internal/core"
@@ -13,7 +14,17 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 )
 
-type Store struct{ db *sql.DB }
+type downloadKey struct {
+	key    core.CacheKey
+	digest string
+}
+type usage struct{ count, last int64 }
+type Store struct {
+	db       *sql.DB
+	usageMu  sync.RWMutex
+	pending  map[downloadKey]usage
+	buffered int
+}
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sql.Open("sqlite3", path)
@@ -26,7 +37,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, pending: make(map[downloadKey]usage)}, nil
 }
 
 func initialize(ctx context.Context, db *sql.DB) error {
@@ -72,9 +83,16 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return errors.Join(s.flush(ctx), s.db.Close())
+}
 
 func (s *Store) Get(ctx context.Context, key core.CacheKey) (core.CacheEntry, error) {
+	// Read persisted and pending counts on the same side of each flush.
+	s.usageMu.RLock()
+	defer s.usageMu.RUnlock()
 	var entry core.CacheEntry
 	var data []byte
 	err := s.db.QueryRowContext(ctx, `SELECT entry FROM cache_entries WHERE repository=? AND path=? AND query=? AND variant=?`, key.Repository, key.Path, key.Query, key.Variant).Scan(&data)
@@ -85,18 +103,85 @@ func (s *Store) Get(ctx context.Context, key core.CacheKey) (core.CacheEntry, er
 		return entry, err
 	}
 	err = json.Unmarshal(data, &entry)
+	delta := s.pending[downloadKey{key, entry.Blob.Digest.Value}]
+	entry.Downloads += delta.count
+	entry.LastDownload = max(entry.LastDownload, delta.last)
 	return entry, err
 }
 
 func (s *Store) Put(ctx context.Context, entry core.CacheEntry) error {
+	// A 304 may carry a snapshot including pending increments.
+	entry.Downloads, entry.LastDownload = 0, 0
 	data, err := json.Marshal(entry)
 	if err != nil {
 		return err
 	}
 	k := entry.Key
 	_, err = s.db.ExecContext(ctx, `INSERT INTO cache_entries VALUES(?,?,?,?,?)
- ON CONFLICT(repository,path,query,variant) DO UPDATE SET entry=excluded.entry`, k.Repository, k.Path, k.Query, k.Variant, data)
+ ON CONFLICT(repository,path,query,variant) DO UPDATE SET entry=CASE
+ WHEN json_extract(entry,'$.Downloads') IS NOT NULL AND
+ json_extract(entry,'$.Blob.Digest.Value')=json_extract(excluded.entry,'$.Blob.Digest.Value')
+ THEN json_set(excluded.entry,'$.Downloads',json_extract(entry,'$.Downloads'),
+ '$.LastDownload',json_extract(entry,'$.LastDownload'))
+ ELSE excluded.entry END`, k.Repository, k.Path, k.Query, k.Variant, data)
 	return err
+}
+
+// Aggregate at most 128 complete downloads between checkpoints. An abrupt
+// exit may lose these hints, never a published entry or its integrity data.
+func (s *Store) RecordDownload(ctx context.Context, entry core.CacheEntry) error {
+	s.usageMu.Lock()
+	defer s.usageMu.Unlock()
+	const batch = 128
+	if s.buffered >= batch {
+		if err := s.flushLocked(ctx); err != nil {
+			return err
+		}
+	}
+	k := downloadKey{entry.Key, entry.Blob.Digest.Value}
+	u := s.pending[k]
+	u.count++
+	u.last = max(u.last, time.Now().UnixMilli())
+	s.pending[k] = u
+	s.buffered++
+	return nil
+}
+
+func (s *Store) flush(ctx context.Context) error {
+	s.usageMu.Lock()
+	defer s.usageMu.Unlock()
+	return s.flushLocked(ctx)
+}
+
+func (s *Store) flushLocked(ctx context.Context) error {
+	if s.buffered == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `UPDATE cache_entries SET entry=json_set(entry,
+ '$.Downloads',coalesce(json_extract(entry,'$.Downloads'),0)+?,
+ '$.LastDownload',max(coalesce(json_extract(entry,'$.LastDownload'),0),?))
+ WHERE repository=? AND path=? AND query=? AND variant=? AND json_extract(entry,'$.Blob.Digest.Value')=?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for id, u := range s.pending {
+		k := id.key
+		if _, err = stmt.ExecContext(ctx, u.count, u.last, k.Repository, k.Path, k.Query, k.Variant, id.digest); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	clear(s.pending)
+	s.buffered = 0
+	return nil
 }
 
 // Referenced returns whether any persisted entry names digest.
@@ -106,13 +191,76 @@ func (s *Store) Referenced(ctx context.Context, digest string) (bool, error) {
 	return found != 0, err
 }
 
-func (s *Store) PruneExpired(ctx context.Context, cutoff time.Time) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM cache_entries WHERE julianday(json_extract(entry,'$.ExpireAt')) <= julianday(?)`, cutoff.UTC().Format(time.RFC3339Nano))
-	return err
+// PruneExpired runs under exclusive maintenance. Walk expired candidates in
+// bounded primary-key batches so serving and pruning share the same hot window.
+func (s *Store) PruneExpired(ctx context.Context, now time.Time, retention, grace time.Duration) error {
+	if err := s.flush(ctx); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	cutoff := now.Add(-retention).UTC().Format(time.RFC3339Nano)
+	var last core.CacheKey
+	const batch = 256
+	for {
+		rows, err := tx.QueryContext(ctx, `SELECT repository,path,query,variant,entry FROM cache_entries
+ WHERE (repository,path,query,variant)>(?,?,?,?)
+ AND julianday(json_extract(entry,'$.ExpireAt'))<=julianday(?)
+ ORDER BY repository,path,query,variant LIMIT ?`, last.Repository, last.Path, last.Query, last.Variant, cutoff, batch)
+		if err != nil {
+			return err
+		}
+		var remove []core.CacheKey
+		n := 0
+		for rows.Next() {
+			var data []byte
+			if err := rows.Scan(&last.Repository, &last.Path, &last.Query, &last.Variant, &data); err != nil {
+				rows.Close()
+				return err
+			}
+			var entry core.CacheEntry
+			if err := json.Unmarshal(data, &entry); err != nil {
+				rows.Close()
+				return err
+			}
+			if last != entry.Key {
+				rows.Close()
+				return errors.New("inconsistent cache key")
+			}
+			n++
+			if entry.Status == 200 && entry.AllowStale && grace > 0 &&
+				(entry.SignedUntil.IsZero() || now.Before(entry.SignedUntil)) &&
+				(now.Before(entry.ExpireAt.Add(grace)) || now.Before(entry.HotUntil(grace))) {
+				continue
+			}
+			remove = append(remove, last)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, k := range remove {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM cache_entries WHERE repository=? AND path=? AND query=? AND variant=?`, k.Repository, k.Path, k.Query, k.Variant); err != nil {
+				return err
+			}
+		}
+		if n < batch {
+			break
+		}
+	}
+	return tx.Commit()
 }
 
 // Delete removes only the requested mapping. GC owns unreferenced blobs.
 func (s *Store) Delete(ctx context.Context, k core.CacheKey) error {
+	if err := s.flush(ctx); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, "DELETE FROM cache_entries WHERE repository=? AND path=? AND query=? AND variant=?", k.Repository, k.Path, k.Query, k.Variant)
 	return err
 }

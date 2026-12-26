@@ -158,11 +158,11 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 		start := time.Now()
 		before := blobs.Usage()
 		defer func() { handler.Monitor.GC.Observe(time.Since(start)) }()
-		cutoff := time.Now().Add(-cfg.Retention)
+		retention := cfg.Retention
 		if blobs.Usage() >= cfg.MaxStorageBytes-cfg.MaxStorageBytes/10 {
-			cutoff = time.Now()
+			retention = 0
 		}
-		if err := metadata.PruneExpired(ctx, cutoff); err != nil {
+		if err := metadata.PruneExpired(ctx, time.Now(), retention, cfg.OfflineGrace); err != nil {
 			return err
 		}
 		removed, err := blobs.SweepOrphans(func(digest string) (bool, error) { return metadata.Referenced(ctx, digest) })
@@ -194,7 +194,12 @@ func serve(ctx context.Context, cfg config.Config, repositories map[string]cache
 	go func() { defer close(inventoryDone); handler.Monitor.Watch(gcCtx) }()
 	defer func() { cancelGC(); <-inventoryDone }()
 	warmDone := make(chan struct{})
-	go func() { defer close(warmDone); prefetch(gcCtx, cfg, repositories, engine.Refresh) }()
+	go func() {
+		defer close(warmDone)
+		if !cfg.OfflineOnly {
+			prefetch(gcCtx, cfg, repositories, engine.Refresh)
+		}
+	}()
 	defer func() { cancelGC(); <-warmDone }()
 	gcDone := make(chan struct{})
 	defer func() { cancelGC(); <-gcDone }()
@@ -283,7 +288,11 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 				format = composer.Format{}
 				client.CheckRedirect = composer.Redirect
 			}
-			protocol = registry.Adapter{Format: format, Origin: origin, TTL: repo.MetadataTTL}
+			adapter := registry.Adapter{Format: format, Origin: origin, TTL: repo.MetadataTTL, MaxMetadataBytes: repo.MaxMetadataBytes}
+			protocol = adapter
+			if repo.Type == "npm" && adapter.MetadataLimit() != 64<<20 {
+				identity += fmt.Sprintf(" metadata_limit=%d", adapter.MetadataLimit())
+			}
 			identity = repo.Type + "-v1 " + identity
 		}
 		if repo.Type == "docker" {
@@ -296,7 +305,7 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 				return nil, fmt.Errorf("invalid prefetch target for %s", repo.Name)
 			}
 		}
-		repositories[repo.Name] = cache.Repository{Path: repo.Path, PublicURL: repo.PublicURL, Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, limit)}
+		repositories[repo.Name] = cache.Repository{OfflineOnly: cfg.OfflineOnly, OfflineGrace: cfg.OfflineGrace, Path: repo.Path, PublicURL: repo.PublicURL, Host: repo.Host, Metrics: metrics, StaleIfError: repo.StaleIfError, Identity: identity, Origin: origin, Client: client, Protocol: protocol, Slots: make(chan struct{}, limit)}
 	}
 	return repositories, nil
 }

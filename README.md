@@ -336,8 +336,8 @@ and checks supported canonical indexes against the authenticated SHA-256 or
 SHA-512 record and size. A local SHA-256 blob ID does not imply upstream
 authentication. Pool downloads rely on APT for signed package-checksum validation.
 
-Fresh cached objects are available offline. Stale objects require successful
-revalidation unless optional digest-only fallback applies. HTTP 304 responses
+Fresh cached objects are available offline. Eligible expired responses have a
+[30-day default outage window](docs/configuration.md#offline-use). HTTP 304 responses
 never extend signed expiry. For mirrors without
 by-hash, distinct requests for Release and mutable indexes can cross a mirror
 update. APT retains the final consistency check across those requests.

@@ -12,6 +12,7 @@ func TestLoad(t *testing.T) {
 	base := "repositories:\n  - name: test\n    type: apt\n    upstream: https://example.invalid/debian\n    metadata_ttl: 2m\n"
 	t.Setenv("BANDAR_LISTEN", "127.0.0.1:8081")
 	t.Setenv("BANDAR_DATA", "cache")
+	npm := strings.Replace(base, "type: apt", "type: npm", 1)
 	alpine := strings.Replace(base, "type: apt", "type: alpine", 1)
 	docker := "  - name: hub\n    type: docker\n    upstream: https://registry-1.docker.io\n"
 	for _, tc := range []struct {
@@ -19,6 +20,9 @@ func TestLoad(t *testing.T) {
 		valid      bool
 	}{
 		{"valid", base, true},
+		{"offline", "offline_only: true\noffline_grace: 0s\n" + base, true},
+		{"negative grace", "offline_grace: -1s\n" + base, false},
+		{"too long grace", "offline_grace: 8761h\n" + base, false},
 		{"no queue", "queue_size: 0\n" + base, true},
 		{"queue negative", "queue_size: -1\n" + base, false},
 		{"queue large", "queue_size: 4097\n" + base, false},
@@ -26,6 +30,10 @@ func TestLoad(t *testing.T) {
 		{"long timeout", "queue_timeout: 61s\n" + base, false},
 		{"repository limit", base + "    downloads: 24\n", true},
 		{"invalid repository limit", base + "    downloads: 129\n", false},
+		{"npm metadata", npm + "    max_metadata_bytes: 134217728\n", true},
+		{"npm oversized", npm + "    max_metadata_bytes: 134217729\n", false},
+		{"npm negative", npm + "    max_metadata_bytes: -1\n", false},
+		{"apt metadata", base + "    max_metadata_bytes: 100\n", false},
 		{"alpine", alpine, true},
 		{"alpine host", alpine + "    host: example.org\n", true},
 		{"alpine public URL", alpine + "    public_url: https://example.org\n", false},
@@ -65,7 +73,13 @@ func TestLoad(t *testing.T) {
 			if (err == nil) != tc.valid {
 				t.Fatalf("Load returned %v", err)
 			}
-			if tc.name == "valid" && (cfg.Downloads != 32 || cfg.QueueSize != 256 || cfg.QueueTimeout != 10*time.Second) {
+			if tc.name == "npm metadata" && cfg.Repositories[0].MaxMetadataBytes != 128<<20 {
+				t.Fatal("metadata override ignored")
+			}
+			if tc.name == "offline" && (!cfg.OfflineOnly || cfg.OfflineGrace != 0) {
+				t.Fatal("offline settings ignored")
+			}
+			if tc.name == "valid" && (cfg.OfflineGrace != 720*time.Hour || cfg.OfflineOnly || cfg.Downloads != 32 || cfg.QueueSize != 256 || cfg.QueueTimeout != 10*time.Second) {
 				t.Fatal("unexpected admission defaults")
 			}
 			if tc.valid && (cfg.Listen != "127.0.0.1:8081" || cfg.Data != "cache" || cfg.Repositories[0].MetadataTTL != 2*time.Minute) {

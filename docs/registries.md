@@ -39,6 +39,7 @@ controlled fixtures. Both routes use the same repository cache.
 repositories:
   - name: npm
     type: npm
+    # max_metadata_bytes: 67108864  # 64 MiB
     upstream: https://registry.npmjs.org
     host: npm.example.org
     public_url: https://npm.example.org/
@@ -119,7 +120,10 @@ review process. A successful install is not an audit result.
 
 ## Operation and limits
 
-- JSON metadata is capped at 16 MiB before rewriting. Links are generated
+- Before rewriting, JSON metadata is capped at 64 MiB by default for npm and 16 MiB
+  for Composer. Set `max_metadata_bytes` per npm repository up to 128 MiB.
+  The global `max_artifact_bytes` storage limit still applies. Larger npm responses can increase peak memory use during
+  concurrent validation and rendering. Links are generated
   per response. Search requests bypass storage, use bounded queries and
   responses up to 2 MiB, and require a working upstream. The official
   Packagist search endpoint uses packagist.org. Custom registries need
@@ -133,12 +137,11 @@ review process. A successful install is not an audit result.
 - npm SHA-512 and SHA-256 integrity records are verified before publication.
   Legacy SHA-1 fields remain for clients. A local blob ID does not authenticate
   an archive. Archives without a supported expected digest use the repository
-  freshness limit and never qualify for stale fallback.
+  freshness limit and the global offline policy.
 - The proxy makes anonymous requests with a fixed Accept header. It discards
   the public npm CDN bot cookie only on explicitly public responses.
   Shared-cache restrictions still apply. During an outage, fresh hits work.
-  Optional stale fallback is limited to previously verified archive digests
-  under [the existing cache rules](development/PROXY_PREVIEW.md).
+  Eligible metadata and archives follow the [offline policy](configuration.md#offline-use).
 - With access logs enabled, check `cache_result` for miss then hit on the
   archive. Inspect repository counters at `/metrics`. A 400 can indicate an
   unrecognized authority. Check public_url and the proxy Host header.

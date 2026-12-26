@@ -1,8 +1,19 @@
 # Project status
 
+npm metadata now has a [configurable 64 MiB default](../registries.md#operation-and-limits)
+across fetch, archive resolution and rendering. Oversize warnings report
+the limit and either Content-Length or a lower bound for streamed bodies.
+
 Repository fetch warnings include an `error` field with upstream HTTP status,
 transport diagnostics or validation details. Transport errors omit raw URLs
 and response text. Clients still receive a generic 502 on these failures.
+
+## Offline cache
+
+[Offline mode](../configuration.md#offline-use) covers automatic outages and
+forced local operation. The local npm test reopens SQLite and serves both
+metadata and an archive after disconnection. [Checks and limits](plans/offline-cache.md)
+include download accounting and load measurements.
 
 ## Download queues on dev
 
@@ -84,7 +95,7 @@ is-number 7.0.0 and psr/log archives. Both search APIs and scoped npm
 metadata for @types/lodash returned HTTP 200.
 
 Integration checks cover concurrent downloads, wrong SHA-512, path and host
-rendering, stale digest fallback, and refusal of stale metadata. The fixture
+rendering, stale digest fallback, and refusal of stale metadata with global grace disabled. The fixture
 uses synthetic packages. Full project migrations, isolated network enforcement,
 long-running load and memory profiling remain open.
 

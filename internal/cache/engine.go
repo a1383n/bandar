@@ -18,18 +18,31 @@ import (
 	"github.com/a1383n/bandar/internal/core"
 )
 
-const registryLimit = 16 << 20
-
 type packageRegistry interface {
+	MetadataLimit() int64
 	Target(string, func(string) ([]byte, error)) (*url.URL, error)
 	SearchURL(string) (*url.URL, error)
 }
 
 func metadataLimit(repo Repository) int64 {
-	if _, ok := repo.Protocol.(packageRegistry); ok {
-		return registryLimit
+	if a, ok := repo.Protocol.(packageRegistry); ok {
+		return a.MetadataLimit()
 	}
 	return 2 << 20
+}
+
+func readMetadata(response *http.Response, limit int64) ([]byte, error) {
+	if response.ContentLength > limit {
+		return nil, fmt.Errorf("repository metadata exceeds size limit: Content-Length %d bytes, limit %d bytes", response.ContentLength, limit)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("repository metadata exceeds size limit: received at least %d bytes, limit %d bytes", len(body), limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read metadata: %s", transportReason(err))
+	}
+	return body, nil
 }
 
 type Blobs interface {
@@ -49,6 +62,8 @@ type responseVerifier interface {
 }
 
 type Repository struct {
+	OfflineOnly  bool
+	OfflineGrace time.Duration
 	Path         string // Public mount prefix, independent of cache identity.
 	PublicURL    string
 	Host         string
@@ -104,6 +119,10 @@ func (e *Engine) Close() {
 	e.workers.Wait()
 }
 
+func (e *Engine) RecordDownload(ctx context.Context, entry core.CacheEntry) error {
+	return e.metadata.RecordDownload(ctx, entry)
+}
+
 func (e *Engine) Open(ctx context.Context, entry core.CacheEntry) (io.ReadCloser, error) {
 	return e.blobs.Open(ctx, entry.Blob.Digest)
 }
@@ -144,6 +163,12 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, mode
 	}
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		return old, "none", err
+	}
+	if repo.OfflineOnly {
+		if mode == normal && canFallback(repo, policy, old, errUnavailable, time.Now()) {
+			return old, "stale", nil
+		}
+		return old, "miss", errUnavailable
 	}
 	e.Stats.Misses.Add(1)
 	e.mu.Lock()
@@ -188,8 +213,8 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, mode
 		e.mu.Unlock()
 		return old, "miss", ctx.Err()
 	case <-f.done:
-		if mode == normal && canFallback(repo, policy, old, f.err, time.Now()) {
-			return old, "stale", nil
+		if mode == normal && canFallback(repo, policy, f.entry, f.err, time.Now()) {
+			return f.entry, "stale", nil
 		}
 		return f.entry, "miss", f.err
 	}
@@ -247,6 +272,10 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	if err != nil {
 		return old, err
 	}
+	// A newer signed index generation rules out fallback to the previous index.
+	if old.Generation != integrity.Generation {
+		old.AllowStale = false
+	}
 	u := *repo.Origin
 	u.Path = strings.TrimSuffix(u.Path, "/") + "/" + key.Path
 	u.RawPath = ""
@@ -256,7 +285,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 			if item, e1 := e.metadata.Get(ctx, k); e1 == nil && item.Status == 200 && time.Now().Before(item.ExpireAt) {
 				if f, e2 := e.Open(ctx, item); e2 == nil {
 					defer f.Close()
-					return io.ReadAll(io.LimitReader(f, registryLimit+1))
+					return io.ReadAll(io.LimitReader(f, a.MetadataLimit()+1))
 				}
 			}
 			return peer(path)
@@ -274,7 +303,10 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	if mode != normal {
 		req.Header.Set("Cache-Control", "no-cache")
 	}
-	if mode != repair && old.Status == http.StatusOK && old.Generation == integrity.Generation {
+	// Legacy mutable entries did not retain the origin's stale directives.
+	// Request a full response once instead of granting permission on a 304.
+	legacy := repo.OfflineGrace > 0 && !old.CheckedStale && !old.AllowStale
+	if !legacy && mode != repair && old.Status == http.StatusOK && old.Generation == integrity.Generation {
 		if old.ETag != "" {
 			req.Header.Set("If-None-Match", old.ETag)
 		}
@@ -297,7 +329,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	}
 	switch response.StatusCode {
 	case http.StatusNotModified:
-		if mode == repair || old.Status != http.StatusOK || old.Generation != integrity.Generation || (old.ETag == "" && old.LastModified == "") {
+		if legacy || mode == repair || old.Status != http.StatusOK || old.Generation != integrity.Generation || (old.ETag == "" && old.LastModified == "") {
 			return old, errors.New("unexpected upstream 304")
 		}
 		if response.Header.Get("ETag") != "" && old.ETag != "" && response.Header.Get("ETag") != old.ETag {
@@ -336,7 +368,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	if response.Header.Get("Content-Range") != "" {
 		return old, errors.New("partial upstream representation")
 	}
-	entry := core.CacheEntry{AllowStale: policy.Mode == core.CacheImmutable && permitsFallback(response.Header), Key: key, Status: http.StatusOK, CreatedAt: now, ContentType: response.Header.Get("Content-Type"), ContentEncoding: response.Header.Get("Content-Encoding"), ETag: response.Header.Get("ETag"), LastModified: response.Header.Get("Last-Modified")}
+	entry := core.CacheEntry{CheckedStale: true, AllowStale: permitsFallback(response.Header), Key: key, Status: http.StatusOK, CreatedAt: now, ContentType: response.Header.Get("Content-Type"), ContentEncoding: response.Header.Get("Content-Encoding"), ETag: response.Header.Get("ETag"), LastModified: response.Header.Get("Last-Modified")}
 	if verifier, ok := repo.Protocol.(responseVerifier); ok {
 		d, err := verifier.ResponseDigest(key.Path, response.Header)
 		if err != nil {
@@ -351,13 +383,9 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	}
 	var source io.Reader = response.Body
 	if repo.Protocol.Metadata(key.Path) {
-		limit := metadataLimit(repo)
-		body, err := io.ReadAll(io.LimitReader(source, limit+1))
+		body, err := readMetadata(response, metadataLimit(repo))
 		if err != nil {
 			return old, err
-		}
-		if int64(len(body)) > limit {
-			return old, errors.New("repository metadata exceeds size limit")
 		}
 		if entry.ContentEncoding != "" && entry.ContentEncoding != "identity" {
 			return old, errors.New("unexpected metadata content encoding")
@@ -465,8 +493,7 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 	req.Header.Set("Accept-Encoding", "identity")
 	response, err := e.do(repo, req)
 	if err != nil {
-		_, registry := repo.Protocol.(packageRegistry)
-		return nil, fmt.Errorf("fetch related metadata: %w", requestFailure(err, registry))
+		return nil, fmt.Errorf("fetch related metadata: %w", requestFailure(err, true))
 	}
 	defer response.Body.Close()
 	if err := upstreamStatus(response); err != nil {
@@ -485,13 +512,9 @@ func (e *Engine) metadataPeer(ctx context.Context, repo Repository, path string)
 	if _, err = freshness(response.Header, 0); err != nil {
 		return nil, err
 	}
-	limit := metadataLimit(repo)
-	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	body, err := readMetadata(response, metadataLimit(repo))
 	if err != nil {
-		return nil, fmt.Errorf("read related metadata: %s", transportReason(err))
-	}
-	if int64(len(body)) > limit {
-		return nil, errors.New("related metadata exceeds size limit")
+		return nil, fmt.Errorf("read related metadata: %w", err)
 	}
 	return body, nil
 }
@@ -562,6 +585,9 @@ func (e *Engine) ActiveDownloads() int { return len(e.slots) }
 // Bypass forwards only complete, bounded-length public representations. The
 // callback owns the downstream write; the engine owns the upstream response.
 func (e *Engine) Bypass(ctx context.Context, repo Repository, method, path string, maxBytes int64, serve func(*http.Response)) error {
+	if repo.OfflineOnly {
+		return errUnavailable
+	}
 	e.mu.Lock()
 	ticket, err := e.admit(repo.Slots)
 	e.mu.Unlock()

@@ -120,8 +120,9 @@ func upstreamStatus(res *http.Response) error {
 }
 
 func transientNetwork(err error) bool {
+	var dns *net.DNSError
 	var n net.Error
-	return (errors.As(err, &n) && n.Timeout()) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ENETUNREACH)
+	return errors.As(err, &dns) || errors.Is(err, syscall.EHOSTUNREACH) || (errors.As(err, &n) && n.Timeout()) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ENETUNREACH)
 }
 
 func permitsFallback(h http.Header) bool {
@@ -138,9 +139,26 @@ func permitsFallback(h http.Header) bool {
 }
 
 func canFallback(repo Repository, policy core.CachePolicy, old core.CacheEntry, err error, now time.Time) bool {
-	return errors.Is(err, errUnavailable) && repo.StaleIfError > 0 && policy.Mode == core.CacheImmutable &&
-		old.AllowStale && old.Status == 200 && old.ExpectedDigest == policy.ExpectedDigest && old.ExpectedDigest.Algorithm != "" &&
-		now.Before(old.ExpireAt.Add(repo.StaleIfError)) && (old.SignedUntil.IsZero() || now.Before(old.SignedUntil))
+	if !errors.Is(err, errUnavailable) || errors.Is(err, core.ErrIntegrity) || !old.AllowStale || old.Status != http.StatusOK ||
+		(!old.SignedUntil.IsZero() && !now.Before(old.SignedUntil)) {
+		return false
+	}
+	grace := repo.OfflineGrace
+	if policy.Mode == core.CacheImmutable {
+		if policy.ExpectedDigest.Algorithm == "" || policy.ExpectedDigest != old.ExpectedDigest {
+			return false
+		}
+		grace = max(grace, repo.StaleIfError)
+	} else if policy.Mode != core.CacheRevalidate {
+		return false
+	}
+	if grace <= 0 {
+		return false
+	}
+	if now.Before(old.ExpireAt.Add(grace)) {
+		return true
+	}
+	return policy.Artifact && repo.OfflineGrace > 0 && now.Before(old.HotUntil(repo.OfflineGrace))
 }
 
 // Never print the raw transport error. It may include a URL, credentials,

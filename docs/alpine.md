@@ -72,8 +72,7 @@ and access log for a hit on the second download.
   local 24-hour window starts at receipt even if the CDN reports an older
   Age. The server omits Origin on upstream requests so the CDN's Origin
   variant stays constant.
-- Expired objects require successful revalidation. Fresh hits survive a
-  mirror outage. No stale fallback is available. Alpine rejects keyring,
+- Indexes and packages follow the [offline policy](configuration.md#offline-use). Alpine rejects keyring,
   require_valid_until, nonzero stale_if_error, host and public_url.
 - Blob and staging limits apply to indexes and packages. Use
   [prefetch or admin controls](development/PROXY_PREVIEW.md#management)

@@ -144,7 +144,8 @@ func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 		return
 	}
 	defer release()
-	if repo.Protocol.Policy(core.CacheKey{Path: path}).Mode == core.CacheBypass {
+	policy := repo.Protocol.Policy(core.CacheKey{Repository: repo.Identity, Path: path})
+	if policy.Mode == core.CacheBypass {
 		if base != "" {
 			h.search(w, r, repo, path, cacheResult)
 			return
@@ -254,6 +255,11 @@ func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 	}
 	modified, _ := http.ParseTime(entry.LastModified)
 	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served, repo: repo.Metrics, saved: *cacheResult == "hit" || *cacheResult == "stale"}, r, path, modified, content)
+	if policy.Artifact && r.Method == http.MethodGet && w.status == http.StatusOK && w.written == entry.Blob.Size && !w.failed {
+		if err := h.Engine.RecordDownload(r.Context(), entry); err != nil && r.Context().Err() == nil {
+			slog.WarnContext(r.Context(), "download accounting failed", "repository", name)
+		}
+	}
 }
 
 func busy(w http.ResponseWriter) {
@@ -343,6 +349,8 @@ type statusWriter struct {
 	repository  string
 	status      int
 	wroteHeader bool
+	written     int64
+	failed      bool
 }
 
 func (w *statusWriter) WriteHeader(status int) {
@@ -358,7 +366,10 @@ func (w *statusWriter) WriteHeader(status int) {
 
 func (w *statusWriter) Write(p []byte) (int, error) {
 	w.wroteHeader = true
-	return w.ResponseWriter.Write(p)
+	n, err := w.ResponseWriter.Write(p)
+	w.written += int64(n)
+	w.failed = w.failed || err != nil || n != len(p)
+	return n, err
 }
 
 type countWriter struct {

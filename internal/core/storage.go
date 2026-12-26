@@ -28,6 +28,7 @@ type BlobStore interface {
 }
 
 type MetadataStore interface {
+	RecordDownload(context.Context, CacheEntry) error
 	Delete(context.Context, CacheKey) error
 	Get(
 		ctx context.Context,

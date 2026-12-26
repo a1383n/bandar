@@ -279,3 +279,96 @@ func TestNPMFetchFailureLog(t *testing.T) {
 		}
 	}
 }
+
+func TestLargeNPMMetadata(t *testing.T) {
+	var calls atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		padding := strings.Repeat(" ", 64<<10)
+		for range 256 {
+			io.WriteString(w, padding)
+		}
+		io.WriteString(w, `{"name":"large","versions":{}}`)
+	}))
+	defer origin.Close()
+	h, cleanup := proxyWithLimit(t, t.TempDir(), origin.URL, time.Minute, 40<<20)
+	defer cleanup()
+	repo := h.Repositories["test"]
+	repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute}
+	h.Repositories["test"] = repo
+	for range 2 {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1/repositories/test/large", nil))
+		if w.Code != 200 || w.Body.String() != `{"name":"large","versions":{}}` {
+			t.Fatalf("unexpected status %d", w.Code)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatal("metadata not cached")
+	}
+}
+
+func TestOfflineRegistryRestart(t *testing.T) {
+	var calls atomic.Int32
+	sum := sha512.Sum512([]byte("archive"))
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Cache-Control", "public, max-age=0")
+		switch r.URL.Path {
+		case "/pkg":
+			fmt.Fprintf(w, `{"name":"pkg","versions":{"1":{"dist":{"integrity":"sha512-%s","tarball":"/file.tgz"}}}}`, base64.StdEncoding.EncodeToString(sum[:]))
+		case "/file.tgz":
+			io.WriteString(w, "archive")
+		default:
+			http.Error(w, "unavailable", 500)
+		}
+	}))
+	defer origin.Close()
+	dir := t.TempDir()
+	const meta = "http://localhost/repositories/test/pkg"
+	var link string
+	for _, stage := range []string{"warm", "forced", "disconnected"} {
+		t.Run(stage, func(t *testing.T) {
+			before := calls.Load()
+			if stage == "disconnected" {
+				origin.Close()
+			}
+			h, stop := proxy(t, dir, origin.URL, time.Minute)
+			defer stop()
+			repo := h.Repositories["test"]
+			repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute}
+			repo.OfflineGrace = 30 * 24 * time.Hour
+			repo.OfflineOnly = stage == "forced"
+			h.Repositories["test"] = repo
+			get := func(path string, code int) string {
+				t.Helper()
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+				if w.Code != code {
+					t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+				}
+				if code == 200 && stage != "warm" && (w.Header().Get("Cache-Status") != "Bandar; fwd=stale" || w.Header().Get("Cache-Control") != "no-store") {
+					t.Fatal(w.Header())
+				}
+				return w.Body.String()
+			}
+			raw := get(meta, 200)
+			_, tail, _ := strings.Cut(raw, `"tarball":"`)
+			current, _, _ := strings.Cut(tail, `"`)
+			if current == "" || link != "" && current != link {
+				t.Fatal(raw)
+			}
+			link = current
+			if get(link, 200) != "archive" {
+				t.Fatal("archive changed")
+			}
+			if stage == "forced" {
+				get(meta+"missing", 502)
+				get("http://localhost/repositories/test/-/v1/search?text=pkg", 502)
+				if h.Engine.Stats.Upstream.Load() != 0 || calls.Load() != before {
+					t.Fatal("network used in offline mode")
+				}
+			}
+		})
+	}
+}

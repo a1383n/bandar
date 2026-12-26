@@ -41,13 +41,13 @@ func ClientWithProxy(allowPrivate bool, maxConnections int, proxy *url.URL, excl
 			}
 			last = e
 		}
-		// Keep exhausted direct dials ineligible for stale fallback.
+		// Preserve the network cause without exposing the dial address.
 		var code syscall.Errno
 		if errors.As(last, &code) {
-			return nil, failure("upstream dial failed: " + code.Error())
+			return nil, code
 		}
 		if errors.Is(last, context.DeadlineExceeded) {
-			return nil, failure("upstream dial timed out")
+			return nil, context.DeadlineExceeded
 		}
 		return nil, failure("no reachable permitted upstream address")
 	}

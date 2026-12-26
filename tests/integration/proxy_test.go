@@ -30,12 +30,17 @@ import (
 
 func proxy(t testing.TB, dir, origin string, ttl time.Duration) (*gateway.Handler, func()) {
 	t.Helper()
+	return proxyWithLimit(t, dir, origin, ttl, 10<<20)
+}
+
+func proxyWithLimit(t testing.TB, dir, origin string, ttl time.Duration, limit int64) (*gateway.Handler, func()) {
+	t.Helper()
 	dir = filepath.Join(dir, "data")
 	blobs, err := filesystem.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = blobs.SetLimits(10<<20, 100<<20); err != nil {
+	if err = blobs.SetLimits(limit, 100<<20); err != nil {
 		t.Fatal(err)
 	}
 	metadata, err := sqlite.Open(context.Background(), filepath.Join(dir, "metadata.db"))
@@ -51,7 +56,7 @@ func proxy(t testing.TB, dir, origin string, ttl time.Duration) (*gateway.Handle
 	e.QueueLimit = 256
 	e.QueueTimeout = 10 * time.Second
 	repo := cache.Repository{Identity: "test " + origin, Origin: u, Client: client, Protocol: apt.Adapter{MetadataTTL: ttl}}
-	h := &gateway.Handler{Engine: e, Repositories: map[string]cache.Repository{"test": repo}, Usage: blobs.Usage, MaxArtifactBytes: 10 << 20}
+	h := &gateway.Handler{Engine: e, Repositories: map[string]cache.Repository{"test": repo}, Usage: blobs.Usage, MaxArtifactBytes: limit}
 	return h, func() {
 		e.Close()
 		client.CloseIdleConnections()
@@ -123,6 +128,10 @@ func TestCoalescesAndPersists(t *testing.T) {
 	}
 	if w := request(h, http.MethodGet, "pool/pkg.deb", map[string]string{"If-None-Match": `"first"`}); w.Code != 304 {
 		t.Fatalf("conditional returned %d", w.Code)
+	}
+	entry, _, err := h.Engine.Resolve(t.Context(), h.Repositories["test"], "pool/pkg.deb")
+	if err != nil || entry.Downloads != count || entry.LastDownload == 0 {
+		t.Fatalf("recorded %d full downloads, want %d: %v", entry.Downloads, count, err)
 	}
 }
 
@@ -221,7 +230,7 @@ func TestSweepPreservesSharedReferences(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err = metadata.PruneExpired(ctx, now); err != nil {
+	if err = metadata.PruneExpired(ctx, now, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	count, err := blobs.SweepOrphans(func(value string) (bool, error) { return metadata.Referenced(ctx, value) })
@@ -380,5 +389,36 @@ func TestHTTPAccessLog(t *testing.T) {
 	send("/docker/pool/" + strings.Repeat("x", 4096) + "?secret-query=yes")
 	if !strings.Contains(logs.String(), "path=[omitted]") || strings.Contains(logs.String(), "secret-query") {
 		t.Fatal("oversized request path or query logged")
+	}
+}
+
+func TestOfflineRevalidationPolicy(t *testing.T) {
+	var status atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=0")
+		if r.URL.Path == "/pool/restricted" {
+			w.Header().Set("Cache-Control", "max-age=0, must-revalidate")
+		}
+		w.WriteHeader(int(status.Load()))
+		io.WriteString(w, "cached")
+	}))
+	defer origin.Close()
+	h, stop := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer stop()
+	repo := h.Repositories["test"]
+	repo.OfflineGrace = 720 * time.Hour
+	h.Repositories["test"] = repo
+	for _, path := range []string{"pool/allowed", "pool/restricted"} {
+		for _, tc := range []struct{ upstream, want int }{{200, 200}, {500, 502}, {403, 502}, {404, 404}} {
+			status.Store(int32(tc.upstream))
+			w := request(h, "GET", path, nil)
+			if path == "pool/allowed" && tc.upstream == 500 {
+				if w.Code != 200 || w.Body.String() != "cached" || w.Header().Get("Cache-Status") == "" {
+					t.Fatal(w)
+				}
+			} else if w.Code != tc.want || w.Header().Get("Cache-Status") != "" {
+				t.Fatal(path, tc, w)
+			}
+		}
 	}
 }

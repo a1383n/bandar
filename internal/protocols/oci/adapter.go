@@ -36,7 +36,7 @@ func (a Adapter) Policy(key core.CacheKey) core.CachePolicy {
 	m := route.FindStringSubmatch(key.Path)
 	if m != nil && len(m[1]) <= 255 {
 		if digest.MatchString(m[3]) {
-			return core.CachePolicy{Mode: core.CacheImmutable, TTL: 365 * 24 * time.Hour, ExpectedDigest: core.Digest{Algorithm: "sha256", Value: m[3][7:]}}
+			return core.CachePolicy{Artifact: m[2] == "blobs", Mode: core.CacheImmutable, TTL: 365 * 24 * time.Hour, ExpectedDigest: core.Digest{Algorithm: "sha256", Value: m[3][7:]}}
 		}
 		if m[2] == "manifests" && tag.MatchString(m[3]) {
 			return core.CachePolicy{Mode: core.CacheRevalidate, TTL: a.MetadataTTL}

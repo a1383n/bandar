@@ -27,7 +27,10 @@ type Integrity struct {
 }
 
 type CacheEntry struct {
-	AllowStale      bool `json:",omitempty"`
+	Downloads       int64 `json:",omitempty"`
+	LastDownload    int64 `json:",omitempty"` // Unix milliseconds of the last complete artifact GET.
+	CheckedStale    bool  `json:",omitempty"` // The original response directives were evaluated for offline use.
+	AllowStale      bool  `json:",omitempty"`
 	Generation      string
 	ExpectedDigest  Digest
 	Key             CacheKey
@@ -40,4 +43,21 @@ type CacheEntry struct {
 	LastModified    string
 	CreatedAt       time.Time
 	ExpireAt        time.Time
+}
+
+// HotUntil extends offline availability only for recently downloaded artifacts.
+// Even continuous offline traffic cannot renew a representation indefinitely.
+func (e CacheEntry) HotUntil(grace time.Duration) time.Time {
+	if e.Downloads < 5 || e.LastDownload <= 0 {
+		return time.Time{}
+	}
+	window := 2 * grace
+	if e.Downloads >= 20 {
+		window = 3 * grace
+	}
+	until := time.UnixMilli(e.LastDownload).Add(window)
+	if cap := e.ExpireAt.Add(3 * grace); cap.Before(until) {
+		return cap
+	}
+	return until
 }

@@ -11,6 +11,34 @@ import (
 	"github.com/a1383n/bandar/internal/config"
 )
 
+func TestRegistryMetadataLimits(t *testing.T) {
+	cfg := config.Config{Downloads: 4, Repositories: []config.Repository{{Name: "one", Type: "npm", Upstream: "https://example.org"}}}
+	var identity string
+	for _, tc := range []struct {
+		kind        string
+		limit, want int64
+	}{
+		{"npm", 0, 64 << 20}, {"npm", 64 << 20, 64 << 20}, {"npm", 8 << 20, 8 << 20}, {"composer", 0, 16 << 20},
+	} {
+		cfg.Repositories[0].Type = tc.kind
+		cfg.Repositories[0].MaxMetadataBytes = tc.limit
+		repos, err := configureRepositories(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := repos["one"]
+		if got := repo.Protocol.(interface{ MetadataLimit() int64 }).MetadataLimit(); got != tc.want {
+			t.Fatalf("limit %d, want %d", got, tc.want)
+		}
+		if identity == "" {
+			identity = repo.Identity
+		}
+		if (repo.Identity == identity) != (tc.want == 64<<20) {
+			t.Fatal("unexpected cache identity")
+		}
+	}
+}
+
 func TestAlpineIdentity(t *testing.T) {
 	cfg := config.Config{Downloads: 4, Repositories: []config.Repository{{Name: "one", Type: "alpine", Upstream: "https://example.org/alpine", MetadataTTL: time.Minute}, {Name: "two", Type: "alpine", Upstream: "https://example.org/alpine", MetadataTTL: time.Minute}}}
 	repos, err := configureRepositories(cfg)

@@ -16,6 +16,7 @@ import (
 )
 
 type Repository struct {
+	MaxMetadataBytes  int64         `yaml:"max_metadata_bytes"`
 	Downloads         int           `yaml:"downloads"`
 	Path              string        `yaml:"path"`
 	PublicURL         string        `yaml:"public_url"`
@@ -44,6 +45,8 @@ type Logging struct {
 }
 
 type Config struct {
+	OfflineOnly      bool          `yaml:"offline_only"`
+	OfflineGrace     time.Duration `yaml:"offline_grace"`
 	QueueSize        int           `yaml:"queue_size"`
 	QueueTimeout     time.Duration `yaml:"queue_timeout"`
 	Logging          Logging       `yaml:"logging"`
@@ -63,7 +66,7 @@ type Config struct {
 var repoName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func Load(path string) (Config, error) {
-	c := Config{Logging: Logging{Format: "json", Level: "info", Access: true}, Listen: "127.0.0.1:8080", Data: "./data", MaxArtifactBytes: 1 << 30, MaxStorageBytes: 20 << 30, Downloads: 32, QueueSize: 256, QueueTimeout: 10 * time.Second, NegativeTTL: 30 * time.Second, TransferTimeout: 5 * time.Minute, GCInterval: time.Hour, Retention: 30 * 24 * time.Hour}
+	c := Config{OfflineGrace: 30 * 24 * time.Hour, Logging: Logging{Format: "json", Level: "info", Access: true}, Listen: "127.0.0.1:8080", Data: "./data", MaxArtifactBytes: 1 << 30, MaxStorageBytes: 20 << 30, Downloads: 32, QueueSize: 256, QueueTimeout: 10 * time.Second, NegativeTTL: 30 * time.Second, TransferTimeout: 5 * time.Minute, GCInterval: time.Hour, Retention: 30 * 24 * time.Hour}
 	f, err := os.Open(path)
 	if err != nil {
 		return c, err
@@ -133,6 +136,9 @@ func Load(path string) (Config, error) {
 	if _, err = strconv.ParseUint(port, 10, 16); err != nil {
 		return c, errors.New("invalid listen port")
 	}
+	if c.OfflineGrace < 0 || c.OfflineGrace > 365*24*time.Hour {
+		return c, errors.New("offline_grace must be between 0 and 8760h")
+	}
 	if len(c.Repositories) == 0 || len(c.Repositories) > 256 {
 		return c, errors.New("configure 1 to 256 repositories")
 	}
@@ -140,6 +146,9 @@ func Load(path string) (Config, error) {
 	seen := map[string]bool{}
 	for i := range c.Repositories {
 		r := &c.Repositories[i]
+		if r.MaxMetadataBytes != 0 && (r.Type != "npm" || r.MaxMetadataBytes < 0 || r.MaxMetadataBytes > 128<<20) {
+			return c, fmt.Errorf("max_metadata_bytes requires npm and must be between 0 and 134217728 at index %d", i)
+		}
 		if r.Downloads < 0 || r.Downloads > 128 {
 			return c, fmt.Errorf("invalid downloads at index %d", i)
 		}

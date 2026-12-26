@@ -24,6 +24,8 @@ transfer_timeout: 5m
 negative_ttl: 30s
 gc_interval: 1h
 retention: 720h
+offline_grace: 720h  # eligible stale responses during upstream outages
+offline_only: false  # true skips upstream requests, including prefetch
 
 # Copy one block per upstream. Give it a unique lowercase name.
 # Keep credentials out of URLs. For a trusted TLS proxy, set public_url
@@ -53,6 +55,7 @@ repositories:
   - name: npm
     type: npm
     # public_url: https://packages.example.org/repositories/npm/
+    # max_metadata_bytes: 67108864  # 64 MiB
     upstream: https://registry.npmjs.org
     metadata_ttl: 5m
 

@@ -88,7 +88,7 @@ func (a Adapter) Policy(key core.CacheKey) core.CachePolicy {
 		return core.CachePolicy{Mode: core.CacheRevalidate, TTL: a.MetadataTTL}
 	default:
 		if strings.HasSuffix(file, ".apk") {
-			return core.CachePolicy{Mode: core.CacheRevalidate, TTL: 24 * time.Hour}
+			return core.CachePolicy{Artifact: true, Mode: core.CacheRevalidate, TTL: 24 * time.Hour}
 		}
 		return reject
 	}

@@ -16,6 +16,7 @@ import (
 )
 
 type packageRenderer interface {
+	MetadataLimit() int64
 	Render(string, []byte, string) ([]byte, error)
 	SearchURL(string) (*url.URL, error)
 }
@@ -91,7 +92,7 @@ func (h *Handler) renderMetadata(w http.ResponseWriter, r *http.Request, a packa
 		return
 	}
 	defer func() { <-h.renderSlots }()
-	data, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
+	data, err := io.ReadAll(io.LimitReader(file, a.MetadataLimit()+1))
 	if err == nil {
 		data, err = a.Render(path, data, base)
 	}

@@ -59,7 +59,7 @@ models and contracts without imports of storage or protocol implementations.
 5. The process owns the data directory through an advisory file lock. Startup
    removes interrupted staging. Periodic GC tries to take an exclusive lifecycle
    lease and skips a round if a response or fill holds a shared lease. GC
-   removes expired entries after retention or under storage pressure, then
+   protects [offline windows](../adr/0009-offline-cache.md) during pruning, then
    deletes blobs with no remaining persisted reference.
 
 See [the storage and trust decision](../adr/0002-storage-and-archive-trust.md)

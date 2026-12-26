@@ -45,7 +45,7 @@ func (a Adapter) Policy(key core.CacheKey) core.CachePolicy {
 		return core.CachePolicy{Mode: core.CacheReject}
 	}
 	if parts[0] == "pool" {
-		return core.CachePolicy{Mode: core.CacheRevalidate, TTL: 24 * time.Hour}
+		return core.CachePolicy{Artifact: true, Mode: core.CacheRevalidate, TTL: 24 * time.Hour}
 	}
 	if parts[0] == "dists" {
 		return core.CachePolicy{Mode: core.CacheRevalidate, TTL: a.MetadataTTL}

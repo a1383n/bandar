@@ -12,6 +12,7 @@ const (
 )
 
 type CachePolicy struct {
+	Artifact       bool // Complete downloads contribute to popularity-based retention.
 	Mode           CacheMode
 	TTL            time.Duration
 	ExpectedDigest Digest
