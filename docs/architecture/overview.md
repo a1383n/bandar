@@ -36,9 +36,9 @@ models and contracts without imports of storage or protocol implementations.
 ## From lookup to publication
 
 1. The gateway validates a path and selects a configured repository. The public
-   upstream request is a GET with an identity encoding preference. Client headers
-   and query strings do not become upstream cache dimensions. The cache key
-   separates origin, configured repository, trust material, and path.
+   upstream request uses identity encoding except for gzip-capable npm metadata.
+   The cache key separates origin, repository, trust material, path and the
+   normalized npm metadata variant. Raw client headers never become keys.
    [Public package registries](../adr/0006-registry-links.md) forward bounded
    search parameters outside storage. The gateway renders archive links per
    request from validated raw JSON. Distinct hosts share the repository cache.

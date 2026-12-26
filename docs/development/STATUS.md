@@ -1,5 +1,9 @@
 # Project status
 
+[npm metadata](../registries.md#npm-metadata-traffic) uses gzip, isolated
+install variants, conditional shared archive lookups and optional adaptive
+freshness. See [measurements and verification](plans/npm-bandwidth.md).
+
 [Standard npm tarball paths](../registries.md#existing-projects-and-rollback) now
 resolve through package metadata. A local npm ci run verified byte-identical
 lockfile contents and one archive fetch across standard and generated links.
@@ -120,7 +124,7 @@ The active routes depend on the loaded configuration. Automated probes continue 
 
 ## Monitoring
 
-The [monitoring guide](../../monitoring/README.md) covers 51 Prometheus families
+The [monitoring guide](../../monitoring/README.md) covers 54 Prometheus families
 and a Grafana dashboard. See [checks](plans/metrics.md).
 
 ## Reliability review

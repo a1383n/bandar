@@ -12,6 +12,9 @@ const (
 )
 
 type CachePolicy struct {
+	Gzip           bool
+	Accept         string
+	MaxTTL         time.Duration
 	Artifact       bool // Complete downloads contribute to popularity-based retention.
 	Mode           CacheMode
 	TTL            time.Duration

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a1383n/bandar/internal/cache"
 	"github.com/a1383n/bandar/internal/protocols/composer"
 	"github.com/a1383n/bandar/internal/protocols/npm"
 	"github.com/a1383n/bandar/internal/protocols/registry"
@@ -353,6 +355,15 @@ func TestOfflineRegistryRestart(t *testing.T) {
 				return w.Body.String()
 			}
 			raw := get(meta, 200)
+			if stage != "warm" {
+				r := httptest.NewRequest("GET", meta, nil)
+				r.Header.Set("Accept", "application/vnd.npm.install-v1+json")
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != 200 || w.Body.String() != raw || w.Header().Get("Cache-Status") == "" {
+					t.Fatal("missing full fallback for offline install", w.Code)
+				}
+			}
 			_, tail, _ := strings.Cut(raw, `"tarball":"`)
 			current, _, _ := strings.Cut(tail, `"`)
 			if current == "" || link != "" && current != link {
@@ -430,5 +441,159 @@ func TestStandardNPMTarball(t *testing.T) {
 				t.Fatal("offline archive unavailable")
 			}
 		})
+	}
+}
+
+func TestNPMMetadataBandwidth(t *testing.T) {
+	const install = "application/vnd.npm.install-v1+json"
+	var calls atomic.Int32
+	var wire atomic.Int64
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Accept-Encoding") != "gzip" {
+			t.Error("missing gzip")
+		}
+		variant := "full"
+		if strings.HasPrefix(r.Header.Get("Accept"), install) {
+			variant = "install"
+		}
+		tag := fmt.Sprintf("%q", variant)
+		if v := r.Header.Get("If-None-Match"); v != "" {
+			if v != tag {
+				t.Errorf("variant validator %s, expected %s", v, tag)
+			}
+			w.WriteHeader(304)
+			return
+		}
+		w.Header().Set("ETag", tag)
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Vary", "Accept, Accept-Encoding")
+		var buf bytes.Buffer
+		z := gzip.NewWriter(&buf)
+		fmt.Fprintf(z, `{"name":"pkg","versions":{},"kind":%q}`, variant)
+		io.WriteString(z, strings.Repeat(" ", 1<<20))
+		z.Close()
+		wire.Add(int64(buf.Len()))
+		w.Write(buf.Bytes())
+	}))
+	defer origin.Close()
+	h, stop := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer stop()
+	repo := h.Repositories["test"]
+	repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute}
+	repo.Client.Transport = registry.PublicTransport{RoundTripper: repo.Client.Transport}
+	repo.Metrics = new(cache.RepositoryMetrics)
+	h.Repositories["test"] = repo
+	get := func(accept, kind string) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://localhost/repositories/test/pkg", nil)
+		r.Header.Set("Accept", accept)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"kind":"`+kind+`"`) || w.Header().Get("Content-Encoding") != "" {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	get(install+", application/json;q=0.8", "install")
+	get("application/json", "full")
+	if err := h.Engine.Refresh(t.Context(), repo, "pkg"); err != nil {
+		t.Fatal(err)
+	}
+	get("application/json", "full")
+	get(install, "install")
+	m := repo.Metrics
+	if calls.Load() != 3 || m.RevalidatedBytes.Load() == 0 || m.UpstreamBytes.Load() != uint64(wire.Load()) || m.CompressionSaved.Load()+m.UpstreamBytes.Load() != m.Downloaded.Load() || m.Saved.Load() == 0 {
+		t.Fatal(calls.Load(), wire.Load(), m.UpstreamBytes.Load(), m.CompressionSaved.Load(), m.Downloaded.Load())
+	}
+	t.Logf("decoded=%d received=%d gzip_saved=%d 304_estimate=%d", m.Downloaded.Load(), wire.Load(), m.CompressionSaved.Load(), m.RevalidatedBytes.Load())
+}
+
+func TestNPMGzipLimits(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		var buf bytes.Buffer
+		z := gzip.NewWriter(&buf)
+		fmt.Fprintf(z, `{"name":%q,"versions":{}}`, r.URL.Path[1:])
+		if r.URL.Path == "/large" {
+			io.WriteString(z, strings.Repeat(" ", 4096))
+		}
+		z.Close()
+		data := buf.Bytes()
+		if r.URL.Path == "/broken" {
+			data = data[:len(data)-1]
+		}
+		w.Write(data)
+	}))
+	defer origin.Close()
+	h, stop := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer stop()
+	repo := h.Repositories["test"]
+	repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute, MaxMetadataBytes: 512}
+	h.Repositories["test"] = repo
+	for _, path := range []string{"large", "broken"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/repositories/test/"+path, nil))
+		if w.Code != 502 || h.Usage() != 0 {
+			t.Fatal(path, w.Code, h.Usage())
+		}
+	}
+}
+
+func TestArchiveMissesShareConditionalMetadata(t *testing.T) {
+	var docs, archives atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/pkg" {
+			archives.Add(1)
+			if r.Header.Get("Accept-Encoding") != "identity" {
+				t.Error("compressed archive request")
+			}
+			io.WriteString(w, "archive")
+			return
+		}
+		if docs.Add(1) > 1 {
+			if r.Header.Get("If-None-Match") != `"packument"` || !strings.HasPrefix(r.Header.Get("Accept"), "application/vnd.npm.install-v1+json") {
+				t.Error("missing or wrong conditional request")
+			}
+			w.WriteHeader(304)
+			return
+		}
+		w.Header().Set("ETag", `"packument"`)
+		w.Header().Set("Cache-Control", "max-age=60")
+		w.Header().Set("Age", "60")
+		io.WriteString(w, `{"name":"pkg","versions":{"1":{"dist":{"tarball":"/one.tgz"}},"2":{"dist":{"tarball":"/two.tgz"}}}}`)
+	}))
+	defer origin.Close()
+	h, stop := proxy(t, t.TempDir(), origin.URL, time.Minute)
+	defer stop()
+	repo := h.Repositories["test"]
+	repo.Protocol = registry.Adapter{Format: npm.Format{}, Origin: repo.Origin, TTL: time.Minute}
+	repo.Slots = make(chan struct{}, 1)
+	h.Repositories["test"] = repo
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "http://localhost/repositories/test/pkg", nil)
+	req.Header.Set("Accept", "application/vnd.npm.install-v1+json")
+	h.ServeHTTP(w, req)
+	var doc struct {
+		Versions map[string]struct{ Dist struct{ Tarball string } }
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || len(doc.Versions) != 2 {
+		t.Fatal(w.Code, err)
+	}
+	var wg sync.WaitGroup
+	for _, v := range doc.Versions {
+		for range 4 {
+			wg.Go(func() {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest("GET", v.Dist.Tarball, nil))
+				if w.Code != 200 || w.Body.String() != "archive" {
+					t.Error(w.Code, w.Body)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	if docs.Load() != 2 || archives.Load() != 2 {
+		t.Fatal(docs.Load(), archives.Load())
 	}
 }

@@ -58,6 +58,7 @@ repositories:
     # max_metadata_bytes: 67108864  # 64 MiB
     upstream: https://registry.npmjs.org
     metadata_ttl: 5m
+    metadata_max_ttl: 1h
 
   - name: composer
     type: composer

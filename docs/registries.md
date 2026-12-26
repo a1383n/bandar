@@ -129,6 +129,35 @@ package metadata and cached archives. Generated links remain supported.
    Remove npm and Composer entries before starting an older Bandar release.
    No SQLite schema migration is required.
 
+## npm metadata traffic
+
+```yaml
+repositories:
+  - name: npm
+    type: npm
+    upstream: https://registry.npmjs.org
+    metadata_ttl: 5m
+    metadata_max_ttl: 1h
+```
+
+Bandar requests gzip for npm package metadata. Both the compressed stream and
+decoded JSON have a size bound. Installation requests that prefer
+`application/vnd.npm.install-v1+json` have their own cache key and validators.
+A full document can satisfy an installation during an outage. Requests for
+full metadata never use abbreviated documents. Archive keys remain shared.
+
+Expired package documents use available ETag or Last-Modified validators,
+including when needed for an archive miss. Concurrent requests share a fill.
+A 304 without Cache-Control inherits the stored origin limit. Legacy entries
+without that information remain conservative until a fresh policy arrives.
+
+With the example above, a document of at least 8 MiB progresses from 5 to 10,
+20, 40 and 60 minutes after consecutive unchanged responses (304 or identical
+bytes). Documents of 1 to 8 MiB double every second confirmation. Smaller
+documents keep the base cap. A changed document resets to the base. Origin
+directives, Age and Expires can shorten each interval. Omitting the maximum
+keeps the previous fixed cap. See [traffic counters](../monitoring/README.md).
+
 ## Operation and limits
 
 - Before rewriting, JSON metadata is capped at 64 MiB by default for npm and 16 MiB
@@ -149,7 +178,7 @@ package metadata and cached archives. Generated links remain supported.
   Legacy SHA-1 fields remain for clients. A local blob ID does not authenticate
   an archive. Archives without a supported expected digest use the repository
   freshness limit and the global offline policy.
-- The proxy makes anonymous requests with a fixed Accept header. It discards
+- The proxy selects anonymous requests from two fixed Accept values. It discards
   the public npm CDN bot cookie only on explicitly public responses.
   Shared-cache restrictions still apply. During an outage, fresh hits work.
   Eligible metadata and archives follow the [offline policy](configuration.md#offline-use).

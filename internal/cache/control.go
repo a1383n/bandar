@@ -19,13 +19,14 @@ import (
 )
 
 type RepositoryMetrics struct {
-	Hits, Misses, Stale, Failures   atomic.Uint64
-	Negative, Bypass, Invalidations atomic.Uint64
-	Downloaded, Served, Saved       atomic.Uint64
-	Retries, Limited, Timeouts      atomic.Uint64
-	TokenHits, TokenMisses          atomic.Uint64
-	Up, LastSuccess                 atomic.Int64
-	Latency                         telemetry.Histogram
+	UpstreamBytes, CompressionSaved, RevalidatedBytes atomic.Uint64
+	Hits, Misses, Stale, Failures                     atomic.Uint64
+	Negative, Bypass, Invalidations                   atomic.Uint64
+	Downloaded, Served, Saved                         atomic.Uint64
+	Retries, Limited, Timeouts                        atomic.Uint64
+	TokenHits, TokenMisses                            atomic.Uint64
+	Up, LastSuccess                                   atomic.Int64
+	Latency                                           telemetry.Histogram
 }
 
 func (m *RepositoryMetrics) Token(hit bool) {
@@ -88,7 +89,14 @@ func (e *Engine) Refresh(ctx context.Context, repo Repository, path string) erro
 
 func (e *Engine) Invalidate(ctx context.Context, repo Repository, path string) error {
 	var err error
-	if !e.Maintain(func() { err = e.metadata.Delete(ctx, core.CacheKey{Repository: repo.Identity, Path: path}) }) {
+	if !e.Maintain(func() {
+		key := core.CacheKey{Repository: repo.Identity, Path: path}
+		err = e.metadata.Delete(ctx, key)
+		if a, ok := repo.Protocol.(packageRegistry); ok && a.InstallVariant() != "" && repo.Protocol.Metadata(path) {
+			key.Variant = a.InstallVariant()
+			err = errors.Join(err, e.metadata.Delete(ctx, key))
+		}
+	}) {
 		return ErrBusy
 	}
 	if err == nil && repo.Metrics != nil {

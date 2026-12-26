@@ -19,6 +19,8 @@ import (
 )
 
 type packageRegistry interface {
+	ArchiveSource(string) string
+	InstallVariant() string
 	MetadataLimit() int64
 	Target(string, func(string) ([]byte, error)) (*url.URL, error)
 	SearchURL(string) (*url.URL, error)
@@ -62,18 +64,21 @@ type responseVerifier interface {
 }
 
 type Repository struct {
-	OfflineOnly  bool
-	OfflineGrace time.Duration
-	Path         string // Public mount prefix, independent of cache identity.
-	PublicURL    string
-	Host         string
-	StaleIfError time.Duration
-	Metrics      *RepositoryMetrics
-	Slots        chan struct{}
-	Identity     string
-	Origin       *url.URL
-	Client       *http.Client
-	Protocol     Protocol
+	// Request-local metadata selection. Archive keys never depend on Accept.
+	MetadataVariant string
+	ArchiveEntry    *core.CacheEntry
+	OfflineOnly     bool
+	OfflineGrace    time.Duration
+	Path            string // Public mount prefix, independent of cache identity.
+	PublicURL       string
+	Host            string
+	StaleIfError    time.Duration
+	Metrics         *RepositoryMetrics
+	Slots           chan struct{}
+	Identity        string
+	Origin          *url.URL
+	Client          *http.Client
+	Protocol        Protocol
 }
 
 type flight struct {
@@ -128,7 +133,17 @@ func (e *Engine) Open(ctx context.Context, entry core.CacheEntry) (io.ReadCloser
 }
 
 func (e *Engine) Resolve(ctx context.Context, repo Repository, path string) (core.CacheEntry, string, error) {
-	return e.resolve(ctx, repo, path, normal)
+	entry, result, err := e.resolve(ctx, repo, path, normal)
+	// A full document also supports installation. During an outage, allow
+	// clients to use an existing full cache without changing its variant.
+	if repo.MetadataVariant != "" && errors.Is(err, errUnavailable) && !errors.Is(err, core.ErrIntegrity) {
+		repo.MetadataVariant = ""
+		repo.OfflineOnly = true
+		if full, state, fallbackErr := e.resolve(ctx, repo, path, normal); fallbackErr == nil && full.Status == http.StatusOK {
+			return full, state, nil
+		}
+	}
+	return entry, result, err
 }
 
 type resolution uint8
@@ -149,6 +164,9 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, mode
 		defer func() { repo.Metrics.record(result, err) }()
 	}
 	key := core.CacheKey{Repository: repo.Identity, Path: path}
+	if repo.MetadataVariant != "" && repo.Protocol.Metadata(path) {
+		key.Variant = repo.MetadataVariant
+	}
 	policy := repo.Protocol.Policy(key)
 	if policy.Mode == core.CacheReject || policy.Mode == core.CacheBypass {
 		return core.CacheEntry{}, "none", core.ErrNotFound
@@ -169,6 +187,28 @@ func (e *Engine) resolve(ctx context.Context, repo Repository, path string, mode
 			return old, "stale", nil
 		}
 		return old, "miss", errUnavailable
+	}
+	// Resolve the dependency before reserving an archive slot. Even a single
+	// download slot can serve multiple archive misses without nested admission.
+	if a, ok := repo.Protocol.(packageRegistry); ok && policy.Artifact && repo.ArchiveEntry == nil {
+		meta := a.ArchiveSource(path)
+		if meta == "" {
+			return old, "miss", core.ErrNotFound
+		}
+		item, result, err := e.ResolveArchiveMetadata(ctx, repo, meta)
+		if err != nil || result == "stale" {
+			if err == nil {
+				err = errUnavailable
+			}
+			if mode == normal && canFallback(repo, policy, old, err, time.Now()) {
+				return old, "stale", nil
+			}
+			return old, "miss", err
+		}
+		if item.Status != http.StatusOK {
+			return old, "miss", core.ErrNotFound
+		}
+		repo.ArchiveEntry = &item
 	}
 	e.Stats.Misses.Add(1)
 	e.mu.Lock()
@@ -281,14 +321,16 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	u.RawPath = ""
 	if a, ok := repo.Protocol.(packageRegistry); ok {
 		target, err := a.Target(key.Path, func(path string) ([]byte, error) {
-			k := core.CacheKey{Repository: repo.Identity, Path: path}
-			if item, e1 := e.metadata.Get(ctx, k); e1 == nil && item.Status == 200 && time.Now().Before(item.ExpireAt) {
-				if f, e2 := e.Open(ctx, item); e2 == nil {
-					defer f.Close()
-					return io.ReadAll(io.LimitReader(f, a.MetadataLimit()+1))
-				}
+			item := repo.ArchiveEntry
+			if item == nil || item.Key.Path != path || item.Key.Repository != repo.Identity || item.Status != http.StatusOK {
+				return nil, core.ErrNotFound
 			}
-			return peer(path)
+			f, err := e.Open(ctx, *item)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			return io.ReadAll(io.LimitReader(f, a.MetadataLimit()+1))
 		})
 		if err != nil {
 			return old, err
@@ -300,6 +342,12 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 		return old, err
 	}
 	req.Header.Set("Accept-Encoding", "identity")
+	if policy.Gzip {
+		req.Header.Set("Accept-Encoding", "gzip")
+	}
+	if policy.Accept != "" {
+		req.Header.Set("Accept", policy.Accept)
+	}
 	if mode != normal {
 		req.Header.Set("Cache-Control", "no-cache")
 	}
@@ -319,11 +367,16 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 		return old, requestFailure(err, true)
 	}
 	defer response.Body.Close()
+	counter, _ := response.Body.(*bodyCounter)
 	if err := upstreamStatus(response); err != nil {
 		return old, err
 	}
 	now := time.Now()
-	ttl, err := freshness(response.Header, policy.TTL)
+	limits := core.CacheEntry{}
+	if response.StatusCode == http.StatusNotModified {
+		limits = old
+	}
+	ttl, err := responseTTL(response.Header, policy, &limits, response.StatusCode == http.StatusNotModified)
 	if err != nil {
 		return old, err
 	}
@@ -345,13 +398,14 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 				return old, core.ErrIntegrity
 			}
 		}
-		if response.Header.Get("Cache-Control") == "" {
-			ttl = 0
-		}
+		old.OriginTTL, old.OriginExpires, old.StableChecks = limits.OriginTTL, limits.OriginExpires, limits.StableChecks
 		old.AllowStale = old.AllowStale && permitsFallback(response.Header)
 		old.ExpireAt = capExpiry(now.Add(ttl), old.SignedUntil)
 		if !old.SignedUntil.IsZero() && !now.Before(old.SignedUntil) {
 			return old, errors.New("signed metadata expired")
+		}
+		if repo.Metrics != nil {
+			repo.Metrics.RevalidatedBytes.Add(uint64(max(old.WireBytes, 0)))
 		}
 		e.Stats.Revalidations.Add(1)
 		return old, e.metadata.Put(ctx, old)
@@ -368,7 +422,7 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	if response.Header.Get("Content-Range") != "" {
 		return old, errors.New("partial upstream representation")
 	}
-	entry := core.CacheEntry{CheckedStale: true, AllowStale: permitsFallback(response.Header), Key: key, Status: http.StatusOK, CreatedAt: now, ContentType: response.Header.Get("Content-Type"), ContentEncoding: response.Header.Get("Content-Encoding"), ETag: response.Header.Get("ETag"), LastModified: response.Header.Get("Last-Modified")}
+	entry := core.CacheEntry{OriginTTL: limits.OriginTTL, OriginExpires: limits.OriginExpires, CheckedStale: true, AllowStale: permitsFallback(response.Header), Key: key, Status: http.StatusOK, CreatedAt: now, ContentType: response.Header.Get("Content-Type"), ContentEncoding: response.Header.Get("Content-Encoding"), ETag: response.Header.Get("ETag"), LastModified: response.Header.Get("Last-Modified")}
 	if verifier, ok := repo.Protocol.(responseVerifier); ok {
 		d, err := verifier.ResponseDigest(key.Path, response.Header)
 		if err != nil {
@@ -383,7 +437,15 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	}
 	var source io.Reader = response.Body
 	if repo.Protocol.Metadata(key.Path) {
-		body, err := readMetadata(response, metadataLimit(repo))
+		compressed := policy.Gzip && strings.EqualFold(entry.ContentEncoding, "gzip")
+		var body []byte
+		if compressed {
+			body, err = readGzipMetadata(response, metadataLimit(repo))
+			entry.ContentEncoding = ""
+			response.ContentLength = int64(len(body))
+		} else {
+			body, err = readMetadata(response, metadataLimit(repo))
+		}
 		if err != nil {
 			return old, err
 		}
@@ -419,6 +481,20 @@ func (e *Engine) fetch(ctx context.Context, repo Repository, key core.CacheKey, 
 	entry.Blob, err = e.blobs.PutSized(ctx, source, expected, length)
 	if err != nil {
 		return old, err
+	}
+	entry.WireBytes = entry.Blob.Size
+	if counter != nil {
+		entry.WireBytes = counter.n
+	}
+	if repo.Metrics != nil && entry.WireBytes < entry.Blob.Size {
+		repo.Metrics.CompressionSaved.Add(uint64(entry.Blob.Size - entry.WireBytes))
+	}
+	if policy.MaxTTL > policy.TTL && old.Status == 200 && old.Blob.Digest == entry.Blob.Digest {
+		entry.StableChecks = min(old.StableChecks+1, 8)
+		ttl, err = responseTTL(response.Header, policy, &entry, false)
+		if err != nil {
+			return old, err
+		}
 	}
 	e.Stats.Downloaded.Add(uint64(entry.Blob.Size))
 	if repo.Metrics != nil {
@@ -529,6 +605,9 @@ func (e *Engine) do(repo Repository, req *http.Request) (*http.Response, error) 
 				m.Retries.Add(1)
 			}
 			m.ObserveResponse(response, err, time.Since(started))
+			if err == nil {
+				response.Body = &bodyCounter{ReadCloser: response.Body, metrics: m}
+			}
 		}
 		// Transport errors can indicate a permanent policy rejection. Let the
 		// transport handle safe connection retries and retry explicit status codes.

@@ -1192,6 +1192,17 @@
           "refId": "B",
           "range": true,
           "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "rate(bandar_repository_upstream_body_bytes_total{instance=~\"$instance\",repository=~\"$repository\"}[$__rate_interval])",
+          "legendFormat": "Received · {{repository}} · {{instance}}",
+          "refId": "C",
+          "range": true,
+          "editorMode": "code"
         }
       ],
       "options": {
@@ -1249,6 +1260,28 @@
           "expr": "rate(bandar_repository_cache_served_bytes_total{instance=~\"$instance\",repository=~\"$repository\"}[$__rate_interval])",
           "legendFormat": "Cached payload · {{repository}} · {{instance}}",
           "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "rate(bandar_repository_compression_saved_bytes_total{instance=~\"$instance\",repository=~\"$repository\"}[$__rate_interval])",
+          "legendFormat": "Gzip savings · {{repository}} · {{instance}}",
+          "refId": "B",
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "rate(bandar_repository_revalidated_bytes_total{instance=~\"$instance\",repository=~\"$repository\"}[$__rate_interval])",
+          "legendFormat": "304 estimate · {{repository}} · {{instance}}",
+          "refId": "C",
           "range": true,
           "editorMode": "code"
         }

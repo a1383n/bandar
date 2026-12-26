@@ -86,7 +86,7 @@ func (h *Handler) acquireRender(ctx context.Context) bool {
 	}
 }
 
-func (h *Handler) renderMetadata(w http.ResponseWriter, r *http.Request, a packageRenderer, path, base string, file io.Reader, m *cache.RepositoryMetrics) {
+func (h *Handler) renderMetadata(w http.ResponseWriter, r *http.Request, a packageRenderer, path, base string, file io.Reader, m *cache.RepositoryMetrics, saved bool) {
 	if !h.acquireRender(r.Context()) {
 		busy(w)
 		return
@@ -102,7 +102,7 @@ func (h *Handler) renderMetadata(w http.ResponseWriter, r *http.Request, a packa
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served, repo: m}, r, "", time.Time{}, bytes.NewReader(data))
+	http.ServeContent(countWriter{ResponseWriter: w, count: &h.Served, repo: m, saved: saved}, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 func (h *Handler) search(w http.ResponseWriter, r *http.Request, repo cache.Repository, path string, result *string) {
@@ -132,7 +132,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request, repo cache.Repo
 
 // Resolve aliases before the archive lookup so both routes share one fill,
 // integrity policy, download history and repair path.
-func (h *Handler) archiveAlias(ctx context.Context, repo cache.Repository, path string) (string, error) {
+func (h *Handler) archiveAlias(ctx context.Context, repo *cache.Repository, path string) (string, error) {
 	a, ok := repo.Protocol.(interface {
 		MetadataLimit() int64
 		ArchiveMetadata(string) (string, bool)
@@ -145,7 +145,7 @@ func (h *Handler) archiveAlias(ctx context.Context, repo cache.Repository, path 
 	if !ok {
 		return "", core.ErrNotFound
 	}
-	entry, result, err := h.Engine.Resolve(ctx, repo, meta)
+	entry, result, err := h.Engine.ResolveArchiveMetadata(ctx, *repo, meta)
 	if err != nil {
 		return "", err
 	}
@@ -157,16 +157,6 @@ func (h *Handler) archiveAlias(ctx context.Context, repo cache.Repository, path 
 	}
 	defer func() { <-h.renderSlots }()
 	f, err := h.Engine.Open(ctx, entry)
-	if result != "stale" && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrIntegrity)) {
-		entry, _, err = h.Engine.Repair(ctx, repo, meta)
-		if err != nil {
-			return "", err
-		}
-		if entry.Status == http.StatusNotFound {
-			return "", core.ErrNotFound
-		}
-		f, err = h.Engine.Open(ctx, entry)
-	}
 	if err != nil {
 		return "", err
 	}
@@ -175,5 +165,9 @@ func (h *Handler) archiveAlias(ctx context.Context, repo cache.Repository, path 
 	if err != nil {
 		return "", err
 	}
+	if result == "stale" {
+		repo.OfflineOnly = true
+	}
+	repo.ArchiveEntry = &entry
 	return a.ArchiveAlias(path, data)
 }

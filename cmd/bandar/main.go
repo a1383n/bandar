@@ -288,7 +288,7 @@ func configureRepositories(cfg config.Config) (map[string]cache.Repository, erro
 				format = composer.Format{}
 				client.CheckRedirect = composer.Redirect
 			}
-			adapter := registry.Adapter{Format: format, Origin: origin, TTL: repo.MetadataTTL, MaxMetadataBytes: repo.MaxMetadataBytes}
+			adapter := registry.Adapter{MaxTTL: repo.MetadataMaxTTL, Format: format, Origin: origin, TTL: repo.MetadataTTL, MaxMetadataBytes: repo.MaxMetadataBytes}
 			protocol = adapter
 			if repo.Type == "npm" && adapter.MetadataLimit() != 64<<20 {
 				identity += fmt.Sprintf(" metadata_limit=%d", adapter.MetadataLimit())

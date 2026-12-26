@@ -103,7 +103,8 @@ Other adapters require HTTPS unless `allow_private` is enabled.
 | `downloads` | `16` | Per repository, capped by global `downloads`. Use 1–128 or zero for the default |
 | `upstream` | Required | Origin base URL. Docker/OCI requires the registry root |
 | `max_metadata_bytes` | `67108864` | npm only. Zero selects 64 MiB. Maximum 128 MiB. Changing the effective limit selects a separate cache namespace. |
-| `metadata_ttl` | `1m` | Freshness cap up to 24h. Zero selects the default |
+| `metadata_ttl` | `1m` | Base freshness cap up to 24h. Zero selects the default |
+| `metadata_max_ttl` | `0s` | npm only. Enable [adaptive freshness](registries.md#npm-metadata-traffic) by choosing a ceiling from metadata_ttl to 24h. Omission or zero keeps the fixed cap |
 | `allow_private` | `false` | Permit private upstream addresses only for explicitly trusted origins |
 | `host` | `""` | Optional DNS hostname without a port. Use distinct hosts for multiple Docker registries |
 | `path` | `""` | Optional public prefix for APT, Alpine, npm and Composer. See [routing](#repository-routing) |

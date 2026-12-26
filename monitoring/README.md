@@ -16,7 +16,7 @@ or Prometheus process is required to run the proxy.
    comparing storage limits. Repository selection affects labeled panels
    only. The overview always uses instance totals.
 
-The 39 panels cover 51 metric families. Use `curl -fsS http://127.0.0.1:8088/metrics`
+The 39 panels cover 54 metric families. Use `curl -fsS http://127.0.0.1:8088/metrics`
 to inspect HELP, TYPE and current samples. Counters reset on restart.
 P50, P95 and P99 are histogram estimates. Missing traffic can leave panels
 empty. HTTP includes probes and scrapes. Open connections include keep-alive.
@@ -30,6 +30,13 @@ Methods outside GET, HEAD and POST are grouped under OTHER.
   on hits and stale fallback, excluding coalescing and successful 304 reuse.
   Downloaded bytes measure published payloads, excluding bypass, incomplete
   transfers and protocol overhead.
+- `bandar_repository_upstream_body_bytes_total` counts bytes read from engine
+  response bodies before decompression, excluding headers, framing, internal
+  redirects and token exchanges. `bandar_repository_compression_saved_bytes_total`
+  reports positive decoded minus encoded bytes on successful fills.
+  `bandar_repository_revalidated_bytes_total` estimates avoided body bytes
+  using the last measured encoded size on an accepted 304. Cached downstream
+  bytes include rendered metadata and have a different basis.
 - Upstream measurements cover engine attempts through response headers.
   Redirects and token exchanges can happen within one attempt. Timeouts
   during body streaming are outside this measurement. Last success counts

@@ -34,3 +34,19 @@ func TestAnonymousRepresentation(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataVariant(t *testing.T) {
+	a := Adapter{Format: testNPM{}}
+	for _, tc := range []struct{ header, want string }{
+		{installAccept, installType}, {installType, installType}, {"application/json", ""}, {"*/*", ""},
+		{installType + ";q=0", ""}, {installType + ";q=0.1, application/json", ""}, {installType + ";q=NaN", ""},
+	} {
+		if got := a.MetadataVariant(tc.header); got != tc.want {
+			t.Error(tc, got)
+		}
+	}
+}
+
+type testNPM struct{ Format }
+
+func (testNPM) Name() string { return "npm" }

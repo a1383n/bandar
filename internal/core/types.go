@@ -27,10 +27,14 @@ type Integrity struct {
 }
 
 type CacheEntry struct {
-	Downloads       int64 `json:",omitempty"`
-	LastDownload    int64 `json:",omitempty"` // Unix milliseconds of the last complete artifact GET.
-	CheckedStale    bool  `json:",omitempty"` // The original response directives were evaluated for offline use.
-	AllowStale      bool  `json:",omitempty"`
+	OriginTTL       time.Duration `json:",omitempty"`
+	OriginExpires   int64         `json:",omitempty"`
+	StableChecks    uint8         `json:",omitempty"`
+	WireBytes       int64         `json:",omitempty"`
+	Downloads       int64         `json:",omitempty"`
+	LastDownload    int64         `json:",omitempty"` // Unix milliseconds of the last complete artifact GET.
+	CheckedStale    bool          `json:",omitempty"` // The original response directives were evaluated for offline use.
+	AllowStale      bool          `json:",omitempty"`
 	Generation      string
 	ExpectedDigest  Digest
 	Key             CacheKey

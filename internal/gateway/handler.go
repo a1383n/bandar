@@ -144,6 +144,12 @@ func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 		return
 	}
 	defer release()
+	if base != "" && repo.Protocol.Metadata(path) {
+		if a, ok := repo.Protocol.(interface{ MetadataVariant(string) string }); ok {
+			repo.MetadataVariant = a.MetadataVariant(strings.Join(r.Header.Values("Accept"), ","))
+			w.Header().Add("Vary", "Accept")
+		}
+	}
 	policy := repo.Protocol.Policy(core.CacheKey{Repository: repo.Identity, Path: path})
 	if policy.Mode == core.CacheBypass {
 		if base != "" {
@@ -186,7 +192,7 @@ func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 	var err error
 	result := "none"
 	if policy.Mode == core.CacheReject && base != "" {
-		path, err = h.archiveAlias(r.Context(), repo, path)
+		path, err = h.archiveAlias(r.Context(), &repo, path)
 		if err == nil {
 			policy = repo.Protocol.Policy(core.CacheKey{Repository: repo.Identity, Path: path})
 		}
@@ -234,7 +240,7 @@ func (h *Handler) serve(w *statusWriter, r *http.Request, cacheResult *string) {
 	}
 	defer file.Close()
 	if renderer, ok := repo.Protocol.(packageRenderer); ok && repo.Protocol.Metadata(path) {
-		h.renderMetadata(w, r, renderer, path, base, file, repo.Metrics)
+		h.renderMetadata(w, r, renderer, path, base, file, repo.Metrics, result == "hit" || result == "stale")
 		return
 	}
 	if !entry.SignedUntil.IsZero() && !time.Now().Before(entry.SignedUntil) {

@@ -1,12 +1,48 @@
 package registry
 
 import (
+	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
-// PublicTransport fixes Accept and never sends client identity. Only these
-// constant dimensions may be removed from Vary before shared-cache checks.
+const installType = "application/vnd.npm.install-v1+json"
+const installAccept = installType + ", application/json;q=0.8, */*;q=0.5"
+
+// MetadataVariant maps client preferences to a bounded cache dimension.
+func (a Adapter) MetadataVariant(accept string) string {
+	if a.Name() != "npm" {
+		return ""
+	}
+	var install, full float64
+	for part := range strings.SplitSeq(accept, ",") {
+		kind, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil {
+			continue
+		}
+		q := 1.0
+		if value, ok := params["q"]; ok {
+			q, err = strconv.ParseFloat(value, 64)
+			if err != nil || !(q >= 0 && q <= 1) {
+				continue
+			}
+		}
+		switch kind {
+		case installType:
+			install = q
+		case "application/json":
+			full = q
+		}
+	}
+	if install > 0 && install >= full {
+		return installType
+	}
+	return ""
+}
+
+// PublicTransport sends only known Accept values isolated by cache variant.
+// It never forwards client identity.
 type PublicTransport struct{ http.RoundTripper }
 
 func (t PublicTransport) CloseIdleConnections() {
@@ -18,7 +54,9 @@ func (t PublicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
 	r.Header.Del("Cookie")
 	r.Header.Del("Authorization")
-	r.Header.Set("Accept", "*/*")
+	if r.Header.Get("Accept") != installAccept {
+		r.Header.Set("Accept", "*/*")
+	}
 	res, err := t.RoundTripper.RoundTrip(r)
 	if err != nil {
 		return res, err

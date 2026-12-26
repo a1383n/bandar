@@ -46,7 +46,7 @@ func TestDashboardCoverage(t *testing.T) {
 		}
 		series[key] = false
 	}
-	if len(series) < 51 {
+	if len(series) < 54 {
 		t.Fatal("missing series", len(series))
 	}
 	metric := regexp.MustCompile(`bandar_\w+`)

@@ -16,6 +16,7 @@ import (
 )
 
 type Repository struct {
+	MetadataMaxTTL    time.Duration `yaml:"metadata_max_ttl"`
 	MaxMetadataBytes  int64         `yaml:"max_metadata_bytes"`
 	Downloads         int           `yaml:"downloads"`
 	Path              string        `yaml:"path"`
@@ -201,6 +202,9 @@ func Load(path string) (Config, error) {
 		}
 		if r.MetadataTTL == 0 {
 			r.MetadataTTL = time.Minute
+		}
+		if r.MetadataMaxTTL != 0 && (r.Type != "npm" || r.MetadataMaxTTL < r.MetadataTTL || r.MetadataMaxTTL > 24*time.Hour) {
+			return c, fmt.Errorf("metadata_max_ttl requires npm and a duration between metadata_ttl and 24h at index %d", i)
 		}
 		if r.MetadataTTL < 0 || r.MetadataTTL > 24*time.Hour {
 			return c, fmt.Errorf("invalid metadata TTL at index %d", i)

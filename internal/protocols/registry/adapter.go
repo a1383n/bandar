@@ -27,6 +27,7 @@ type Format interface {
 	Search() string
 }
 type Adapter struct {
+	MaxTTL           time.Duration
 	MaxMetadataBytes int64
 	Format
 	Origin *url.URL
@@ -50,7 +51,15 @@ func (a Adapter) MetadataLimit() int64 {
 
 func (a Adapter) Policy(k core.CacheKey) core.CachePolicy {
 	if a.Metadata(k.Path) {
-		return core.CachePolicy{Mode: core.CacheRevalidate, TTL: a.TTL}
+		policy := core.CachePolicy{Mode: core.CacheRevalidate, TTL: a.TTL}
+		if a.Name() == "npm" {
+			policy.Gzip = true
+			policy.MaxTTL = a.MaxTTL
+			if k.Variant == installType {
+				policy.Accept = installAccept
+			}
+		}
+		return policy
 	}
 	if strings.HasPrefix(k.Path, a.Search()+"?") {
 		return core.CachePolicy{Mode: core.CacheBypass}
@@ -159,6 +168,18 @@ func (a Adapter) parse(path string) (string, core.Digest, bool) {
 		}
 	}
 	return string(raw), d, true
+}
+
+func (a Adapter) InstallVariant() string {
+	if a.Name() == "npm" {
+		return installType
+	}
+	return ""
+}
+
+func (a Adapter) ArchiveSource(path string) string {
+	meta, _, _ := a.parse(path)
+	return meta
 }
 
 func (a Adapter) upstream(path string) *url.URL {
